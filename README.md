@@ -14,6 +14,8 @@
 
 Чистый JavaScript без сборки. `index.html`, `app.js` (экраны, микрофон, сохранение), `app.css`, `sw.js` (офлайн-кеш), `js/views.js` (разметка экранов), `js/trainer.js` (тренажёр: ступени, расписание, сверка с распознанной речью), `js/data/` (наборы s01–s08, фразы, справочник), `js/speak.js` и `js/voicein.js` (синтез и распознавание речи), `js/llm.js` (запросы к ИИ), `js/db.js` (хранилище), `assets/` (фотографии).
 
+Адрес приложения: https://igor-bond.github.io/Sprechen/ (GitHub Pages из ветки `main`). Локально: `node serve.mjs` → http://localhost:5175.
+
 Проверки: `node tools/check.mjs` — формат наборов, фраз и расписание повторений; `node tools/check-precache.mjs` — офлайн-кеш. Значок рисует `node tools/make-icon.mjs`. При каждом изменении нужно поднять номер в `CACHE` в `sw.js`.
 
 ## Материалы

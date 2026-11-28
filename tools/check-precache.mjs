@@ -8,7 +8,7 @@ const list = readFileSync(join(root, 'sw.js'), 'utf8').match(/const SHELL = \[([
 if (!list) { console.error('В sw.js не найден список SHELL'); process.exit(1); }
 const shell = new Set([...list.matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './'));
 const walk = dir => readdirSync(join(root, dir || '.'), { withFileTypes: true }).flatMap(e => { const p = dir ? `${dir}/${e.name}` : e.name; return e.isDirectory() ? walk(p) : [p]; });
-const need = walk('').filter(f => !/^(sw\.js|tools\/|README|\.)/.test(f));
+const need = walk('').filter(f => !/^(sw\.js|serve\.mjs|tools\/|README|\.)/.test(f));
 const missing = need.filter(f => !shell.has(f)), dead = [...shell].filter(f => !existsSync(join(root, f)));
 for (const f of missing) console.error('Нет в SHELL: ' + f);
 for (const f of dead) console.error('В SHELL есть, а файла нет: ' + f);
