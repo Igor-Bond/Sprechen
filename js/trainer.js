@@ -58,30 +58,59 @@ export function phrase(key, me) {
 const NUM = ['null', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'];
 const words = s => String(s).toLowerCase().replace(/ß/g, 'ss').replace(/nochmal/g, 'noch mal').replace(/[^a-zäöüа-яё0-9\s]/gi, ' ').split(/\s+/).filter(Boolean).map(w => (w !== '1' && NUM[w]) || TWIN[w] || w);
 const TWIN = { dass: 'das', gerne: 'gern', alleine: 'allein', einmal: 'mal',eineinhalb: 'anderthalb', selber: 'selbst' };
-const same = (a, b) => a === b || (b === '1' && /^ein(e[mnrs]?|s)?$/.test(a)); // «1 Kind» = «ein Kind», «seit 1 Jahr» = «seit einem Jahr»
+// Расстояние между словами в правках (вставка, удаление, замена буквы), не больше max + 1
+function dist(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length];
+}
+// Распознавание ошибается в одной-двух буквах («einen» вместо «einem», «Artzt»): длинное слово с одной правкой (от восьми букв — с двумя) считается услышанным.
+// Короткие слова сверяются точно: в них одна буква меняет смысл (ich/ist, in/im, der/den).
+const near = (a, b) => a.length >= 5 && b.length >= 4 && a[0] === b[0] && dist(a, b, a.length >= 8 ? 2 : 1) <= (a.length >= 8 ? 2 : 1);
+const same = (a, b) => a === b || (b === '1' && /^ein(e[mnrs]?|s)?$/.test(a)) || near(a, b); // «1 Kind» = «ein Kind», «seit 1 Jahr» = «seit einem Jahr»
+// Слитно или раздельно — решает распознавание, а не говорящий: «Deutsch Kurs» = «Deutschkurs», «kennenlernen» = «kennen lernen»
+function glue(a, b) {
+  const A = new Set(a), out = [];
+  for (let j = 0; j < b.length; j++) {
+    if (j + 1 < b.length && !A.has(b[j]) && A.has(b[j] + b[j + 1])) { out.push(b[j] + b[j + 1]); j++; continue; }
+    const k = A.has(b[j]) ? -1 : a.findIndex((w, i) => i + 1 < a.length && w + a[i + 1] === b[j]);
+    if (k >= 0) out.push(a[k], a[k + 1]); else out.push(b[j]);
+  }
+  return out;
+}
 // Сколько слов образца прозвучало в правильном порядке (наибольшая общая подпоследовательность) и какие именно
 export function compare(target, heard) {
-  const a = words(target), b = words(heard), L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  const a = words(target), b = glue(a, words(heard)), L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = same(a[i], b[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const marks = []; let i = 0, j = 0;
+  // drop — слова образца, на месте которых не прозвучало ничего (их могло потерять распознавание);
+  // wrong — слова, вместо которых прозвучало что-то другое (это уже ошибка говорящего)
+  const marks = []; let i = 0, j = 0, drop = 0, wrong = 0, gapMiss = 0, gapExtra = 0;
+  const close = () => { if (gapExtra) wrong += gapMiss; else drop += gapMiss; gapMiss = gapExtra = 0; };
   while (i < a.length) {
-    if (j < b.length && same(a[i], b[j])) { marks.push(true); i++; j++; }
-    else if (j < b.length && L[i][j + 1] >= L[i + 1][j]) j++;
-    else { marks.push(false); i++; }
+    if (j < b.length && same(a[i], b[j])) { close(); marks.push(true); i++; j++; }
+    else if (j < b.length && L[i][j + 1] >= L[i + 1][j]) { gapExtra++; j++; }
+    else { marks.push(false); gapMiss++; i++; }
   }
-  // в длинной фразе (от девяти слов) прощается одно нераспознанное слово, в короткой — ни одного
-  const miss = a.length - L[0][0];
-  return { score: a.length ? L[0][0] / a.length : 0, marks, ok: a.length > 0 && miss <= (a.length >= 9 ? 1 : 0) };
+  gapExtra += b.length - j; close();
+  // Выпавшее слово прощается: одно во фразе от пяти слов, два — от двенадцати. Подменённое — только одно и только в длинной фразе (от девяти слов).
+  const n = a.length, ok = n > 0 && (drop + wrong <= (n >= 9 ? 1 : 0) || (!wrong && drop <= (n >= 12 ? 2 : n >= 5 ? 1 : 0)));
+  return { score: n ? L[0][0] / n : 0, marks, ok };
 }
 // Лучшая из принятых формулировок: засчитанная, а если такой нет — самая близкая к сказанному
-export function judge(p, heard) {
+// alts — другие варианты того же распознавания: если сервер колебался между «ihm» и «im», в счёт идёт тот, что ближе к образцу
+export function judge(p, heard, alts = []) {
   let best = null;
-  for (const text of p.accept) {
-    const r = compare(text, heard);
-    if (!best || (r.ok && !best.ok) || (r.ok === best.ok && r.score > best.score)) best = { ...r, text };
-    if (best.ok && best.score === 1) break;
+  out: for (const h of [heard, ...alts]) for (const text of p.accept) {
+    const r = compare(text, h);
+    if (!best || (r.ok && !best.ok) || (r.ok === best.ok && r.score > best.score)) best = { ...r, text, said: h };
+    if (best.ok && best.score === 1) break out;
   }
-  return { ...best, heard: heard || '', ok: !!heard && best.ok };
+  return { ...best, heard: (best.ok ? best.said : heard) || '', ok: !!heard && best.ok };
 }
 // Текст с пропусками: каждое второе слово и все длинные оставляют только первую букву
 export function gapText(de) {

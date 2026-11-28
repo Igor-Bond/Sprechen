@@ -142,25 +142,29 @@ function trCard(mode = 'none') {
   const { p, step } = X.cur;
   if (step === 'rep') trSpeak([['f1', p.de]]); else if (step === 'talk') trSpeak([['m1', p.q]]);
 }
+// Пока распознавание не включилось, сказанное пропадает — поэтому экран честно пишет «включаю микрофон», а потом «слушаю»
+const MIC_WAIT = 'включаю микрофон…', MIC_ON = 'слушаю — говорите';
+const micWait = () => { const o = sxBody.querySelector('.tr-live'); if (o && (!o.textContent || o.textContent === '…')) o.textContent = MIC_WAIT; };
+const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = MIC_ON; };
 // Микрофон слушает, пока не нажали «Готово», не наступила тишина после слов или фраза не совпала с одной из принятых
 function trListen() {
   const p = X.cur.p, prev = X.ui.phase === 'res' ? X.ui.res : null; // prev — это повтор после ошибки: в счёт он не идёт
-  let heard = '', hit = 0;
+  let heard = '', alts = [], hit = 0;
   Sp.stop();
   X.ui = { phase: 'listen', live: '', prev };
-  sxDraw(true);
+  sxDraw(true); micWait();
   V.dictate({
-    wait: 12000, silence: 3500,
-    onText: t => {
-      heard = t;
-      const out = sxBody.querySelector('.tr-live'); if (out) out.textContent = t || '…';
-      if (!hit && TR.judge(p, t).ok) hit = setTimeout(() => { if (V.busy() === 'dict') V.stopAll(); }, 700);
+    wait: 12000, silence: 3500, onReady: micOn,
+    onText: (t, a) => {
+      heard = t; alts = a;
+      const out = sxBody.querySelector('.tr-live'); if (out && t) out.textContent = t;
+      if (!hit && TR.judge(p, t, a).ok) hit = setTimeout(() => { if (V.busy() === 'dict') V.stopAll(); }, 700);
     },
     onEnd: err => {
       clearTimeout(hit);
       if (X.scr !== 'card' || X.cur?.p.key !== p.key || X.ui.phase !== 'listen') return;
       if (err) toast(err.message, 7000);
-      const r = TR.judge(p, heard);
+      const r = TR.judge(p, heard, alts);
       X.ui = { phase: 'res', res: prev ? { ...prev, heard: r.heard || prev.heard, text: r.heard ? r.text : prev.text, marks: r.heard ? r.marks : prev.marks, retry: r.ok } : r };
       sxDraw();
       if (!r.ok && !prev) trSpeak([['f1', p.de]]);
@@ -311,8 +315,10 @@ function exAsk(fresh = true) {
     const hint = sxBody.querySelector('.tr-hint'), last = ex.i === SPR.examSteps(SPR.setOf(X.set)).length - 1;
     if (hint) hint.textContent = `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`;
     if (!V.canDictate) return;
+    micWait();
     V.dictate({
-      onText: t => { ex.heard = t; const out = sxBody.querySelector('.tr-live'); if (out) out.textContent = `${ex.buf} ${t}`.trim() || '…'; },
+      onReady: micOn,
+      onText: t => { if (X.ex !== ex || ex.tok !== tok) return; ex.heard = t; const out = sxBody.querySelector('.tr-live'); if (out) out.textContent = `${ex.buf} ${t}`.trim() || MIC_ON; },
       onEnd: err => { if (err && X?.ex === ex && ex.tok === tok) toast(err.message, 7000); },
     });
   };
@@ -327,7 +333,7 @@ function exStart(setId) {
 }
 function exNext() {
   const ex = X.ex, steps = SPR.examSteps(SPR.setOf(X.set)), part = steps[ex.i][0];
-  V.stopAll(); Sp.stop(); exKeep(ex);
+  V.stopAll(true); Sp.stop(); exKeep(ex); // текст нужен сразу: распознавание отдаёт всё услышанное, не дожидаясь сервера
   ex.txt[part] = `${ex.txt[part]} ${ex.buf}`.trim();
   if (ex.i < steps.length - 1) {
     ex.i++;
@@ -370,10 +376,10 @@ function tkListen() {
   let heard = '';
   Sp.stop();
   Object.assign(tk, { phase: 'listen', live: '', err: false });
-  tkDraw();
+  tkDraw(); micWait();
   V.dictate({
-    wait: 15000, silence: 3000,
-    onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out) { out.textContent = t || '…'; sxBody.scrollTop = sxBody.scrollHeight; } },
+    wait: 15000, silence: 3000, onReady: micOn,
+    onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (!tkLive(tk) || tk.tok !== tok) return;
       if (err) toast(err.message, 7000);

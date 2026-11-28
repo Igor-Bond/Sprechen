@@ -104,6 +104,18 @@ for (const d of DRILLS) {
   if (!TR.judge(yr, 'ich komme aus der Ukraine und lebe seit 1 Jahr in Deutschland').ok) err.push('«seit 1 Jahr» должно засчитываться');
   if (!TR.judge(TR.phrase('d1.herkunft'), 'Ich komme aus der Ukraine und wohne seit 2 Jahren in Deutschland').ok) err.push('«seit 2 Jahren» и wohne должны засчитываться');
   if (TR.judge(TR.phrase('d5.nicht'), 'Am Sonntag kann ich leider nicht').ok) err.push('Sonntag вместо Samstag не должно засчитываться');
+  { // распознавание: выпавшее слово, почти совпавшее слово, слитное написание, варианты распознавания
+    const C = (target, heard) => TR.compare(target, heard).ok;
+    if (!C('Am Samstag kann ich leider nicht', 'am Samstag kann leider nicht')) err.push('одно выпавшее слово во фразе из шести должно прощаться');
+    if (C('Am Samstag kann ich leider nicht', 'am Samstag kann leider')) err.push('два выпавших слова во фразе из шести прощаться не должны');
+    if (C('Ich komme aus Polen', 'ich komme Polen')) err.push('в короткой фразе выпавшее слово прощаться не должно');
+    if (!C('Ich gehe mit einem Freund ins Kino', 'ich gehe mit einen Freund ins Kino')) err.push('«einen» вместо «einem» — погрешность распознавания');
+    if (C('Ich bin müde', 'ich ist müde')) err.push('короткие слова должны сверяться точно');
+    if (!C('Ich besuche einen Deutschkurs', 'ich besuche einen Deutsch Kurs')) err.push('«Deutsch Kurs» должно засчитываться как «Deutschkurs»');
+    if (!C('Ich möchte Sie kennen lernen', 'ich möchte Sie kennenlernen')) err.push('«kennenlernen» должно засчитываться как «kennen lernen»');
+    const r = TR.judge(TR.phrase('d5.nicht'), 'Am Sonntag kann ich leider nicht', ['Am Samstag kann ich leider nicht']);
+    if (!r.ok || !/Samstag/.test(r.heard)) err.push('подходящий вариант распознавания должен идти в счёт');
+  }
   if (!TR.judge(TR.phrase('d4.samstag'), 'wir könnten am Samstag feiern').ok) err.push('другая формулировка предложения должна засчитываться');
   console.log(`${err.length ? 'ОШИБКА' : 'ok    '} Мои данные и сверка`);
   for (const e of err) console.log('   ✗ ' + e);

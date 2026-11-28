@@ -6,7 +6,7 @@ export const canDictate = !!Rec();
 
 let active = null; // { kind: 'rec' | 'dict', stop() }
 export const busy = () => active?.kind || '';
-export function stopAll() { const a = active; active = null; a?.stop(); }
+export function stopAll(now = false) { const a = active; active = null; a?.stop(now); }
 
 const micError = err => new Error(err?.name === 'NotAllowedError' || err?.name === 'SecurityError' ? 'Нет доступа к микрофону: разрешите его для этого сайта в настройках браузера'
   : err?.name === 'NotFoundError' ? 'Микрофон не найден' : 'Не удалось включить микрофон');
@@ -30,26 +30,55 @@ export async function record({ onStop, maxSec = 300 }) {
   mr.start();
 }
 
-// Диктовка: onText(текст целиком) при каждом новом куске, onEnd(ошибка | null) в конце.
+// Диктовка: onText(текст целиком, [другие варианты распознавания]) при каждом новом куске, onEnd(ошибка | null) в конце,
+// onReady() — когда микрофон действительно начал слушать (до этого сказанное пропадает).
 // На Android распознавание само замолкает после паузы — пока диктовку не остановили, оно запускается заново, и текст копится.
 // wait — сколько миллисекунд ждать первых слов, silence — сколько тишины после слов считается концом ответа (0 — ждать кнопку «стоп»).
-// Так работает тренажёр фраз: можно подумать и сказать с паузой — запись не оборвётся на первом же вдохе.
-export function dictate({ onText, onEnd, wait = 0, silence = 0 }) {
+// Остановка не ждёт сервер: на последние слова даётся GRACE миллисекунд, дальше берётся то, что уже услышано.
+// stopAll(true) заканчивает сразу — когда текст нужен вызывающему в ту же секунду.
+const GRACE = 450;
+export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
   stopAll();
   const android = /Android/i.test(navigator.userAgent);
-  let done = '', on = true, fail = null, r, timer = 0;
-  const me = { kind: 'dict', stop: () => { on = false; clearTimeout(timer); try { r.stop(); } catch { /* уже остановлено */ } } };
+  // segs — законченные куски: у каждого несколько вариантов распознавания (первый — основной); cur — куски идущего сеанса; interim — ещё не подтверждённые слова
+  let segs = [], cur = [], interim = '', on = true, ended = false, ready = false, fail = null, r, timer = 0, grace = 0;
+  const join = k => [...segs, ...cur].map(a => a[k] ?? a[0]).concat(interim).join(' ').replace(/\s+/g, ' ').trim();
+  const emit = () => { const text = join(0), alts = [...new Set([1, 2, 3].map(join))].filter(t => t && t !== text); onText(text, alts); return text; };
+  // сеанс закончился: его куски уходят в общий текст; слова, которые сервер не успел подтвердить, не теряются
+  const commit = () => { segs.push(...cur); if (interim.trim()) segs.push([interim.trim()]); cur = []; interim = ''; };
+  const finish = () => {
+    if (ended) return;
+    ended = true; on = false; clearTimeout(timer); clearTimeout(grace);
+    commit();
+    if (active === me) active = null;
+    try { r.onresult = r.onend = r.onerror = r.onstart = null; r.abort(); } catch { /* уже остановлено */ }
+    emit();
+    onEnd(fail);
+  };
+  const me = { kind: 'dict', stop: now => {
+    if (ended) return;
+    on = false; clearTimeout(timer);
+    if (now) return finish();
+    try { r.stop(); } catch { /* уже остановлено */ }
+    if (!grace) grace = setTimeout(finish, GRACE);
+  } };
   const arm = ms => { clearTimeout(timer); if (ms && on) timer = setTimeout(() => { if (active === me) stopAll(); }, ms); };
   const start = () => {
     r = new (Rec())();
-    r.lang = 'de-DE'; r.interimResults = true; r.continuous = !android;
-    let fin = '';
+    r.lang = 'de-DE'; r.interimResults = true; r.continuous = !android; r.maxAlternatives = 4;
+    r.onstart = () => { if (!ready) { ready = true; onReady?.(); } };
     r.onresult = e => {
-      let interim = ''; fin = '';
-      for (const res of e.results) (res.isFinal ? (fin += res[0].transcript.trim() + ' ') : (interim += res[0].transcript));
-      const text = (done + fin + interim).replace(/\s+/g, ' ').trim();
-      if (text) arm(silence);
-      onText(text);
+      if (ended) return;
+      cur = []; interim = '';
+      for (const res of e.results) {
+        if (!res.isFinal) { interim += res[0].transcript; continue; }
+        const alt = [...res].map(a => a.transcript.trim()).filter(Boolean);
+        if (!alt.length) continue;
+        // Chrome на Android иногда присылает один и тот же кусок несколько раз, каждый раз длиннее: остаётся последний
+        const prev = cur.at(-1);
+        if (android && prev && alt[0].toLowerCase().startsWith(prev[0].toLowerCase())) cur[cur.length - 1] = alt; else cur.push(alt);
+      }
+      if (emit()) arm(silence);
     };
     r.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
@@ -59,15 +88,14 @@ export function dictate({ onText, onEnd, wait = 0, silence = 0 }) {
         : 'Распознавание речи не сработало (' + e.error + ')');
     };
     r.onend = () => {
-      done = (done + fin).replace(/\s+/g, ' '); fin = '';
-      if (on && active === me) { try { start(); return; } catch { /* не запустилось — заканчиваем */ } }
-      clearTimeout(timer);
-      if (active === me) active = null;
-      onEnd(fail);
+      if (ended) return;
+      commit();
+      if (on) { try { start(); return; } catch { /* не запустилось — заканчиваем */ } }
+      finish();
     };
     r.start();
   };
   active = me;
   arm(wait);
-  try { start(); } catch { clearTimeout(timer); active = null; onEnd(new Error('Распознавание речи не запустилось')); }
+  try { start(); } catch { ended = true; clearTimeout(timer); active = null; onEnd(new Error('Распознавание речи не запустилось')); }
 }
