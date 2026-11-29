@@ -41,14 +41,14 @@ export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
   stopAll();
   const android = /Android/i.test(navigator.userAgent);
   // segs — законченные куски: у каждого несколько вариантов распознавания (первый — основной); cur — куски идущего сеанса; interim — ещё не подтверждённые слова
-  let segs = [], cur = [], interim = '', on = true, ended = false, ready = false, fail = null, r, timer = 0, grace = 0;
+  let segs = [], cur = [], interim = '', on = true, ended = false, ready = false, fail = null, r, timer = 0, grace = 0, readyT = 0, speaking = false;
   const join = k => [...segs, ...cur].map(a => a[k] ?? a[0]).concat(interim).join(' ').replace(/\s+/g, ' ').trim();
   const emit = () => { const text = join(0), alts = [...new Set([1, 2, 3].map(join))].filter(t => t && t !== text); onText(text, alts); return text; };
   // сеанс закончился: его куски уходят в общий текст; слова, которые сервер не успел подтвердить, не теряются
   const commit = () => { segs.push(...cur); if (interim.trim()) segs.push([interim.trim()]); cur = []; interim = ''; };
   const finish = () => {
     if (ended) return;
-    ended = true; on = false; clearTimeout(timer); clearTimeout(grace);
+    ended = true; on = false; clearTimeout(timer); clearTimeout(grace); clearTimeout(readyT);
     commit();
     if (active === me) active = null;
     try { r.onresult = r.onend = r.onerror = r.onstart = null; r.abort(); } catch { /* уже остановлено */ }
@@ -62,11 +62,20 @@ export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
     try { r.stop(); } catch { /* уже остановлено */ }
     if (!grace) grace = setTimeout(finish, GRACE);
   } };
-  const arm = ms => { clearTimeout(timer); if (ms && on) timer = setTimeout(() => { if (active === me) stopAll(); }, ms); };
+  const arm = ms => { clearTimeout(timer); timer = ms && on ? setTimeout(() => { if (active === me) stopAll(); }, ms) : 0; };
+  const long = () => Math.max(silence * 2, 10000); // предел на случай, если браузер так и не сообщит о конце речи
   const start = () => {
     r = new (Rec())();
     r.lang = 'de-DE'; r.interimResults = true; r.continuous = !android; r.maxAlternatives = 4;
-    r.onstart = () => { if (!ready) { ready = true; onReady?.(); } };
+    // «Готов» — это когда пошёл звук с микрофона (audiostart), а не когда сеанс только открылся: между ними на телефоне проходит до полусекунды.
+    // Если браузер audiostart не присылает, готовность объявляется через 0,7 с после start.
+    const go = () => { clearTimeout(readyT); if (!ready && !ended) { ready = true; onReady?.(); } };
+    r.onaudiostart = go;
+    r.onstart = () => { if (!ready) { clearTimeout(readyT); readyT = setTimeout(go, 700); } };
+    // Тишина считается от конца речи, а не от последнего распознанного слова: текст с сервера приходит с опозданием,
+    // и длинную фразу без промежуточных результатов отсчёт иначе оборвал бы на полуслове.
+    r.onspeechstart = () => { speaking = true; if (on && silence) arm(long()); };
+    r.onspeechend = () => { speaking = false; if (on && silence) arm(silence); };
     r.onresult = e => {
       if (ended) return;
       cur = []; interim = '';
@@ -78,7 +87,7 @@ export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
         const prev = cur.at(-1);
         if (android && prev && alt[0].toLowerCase().startsWith(prev[0].toLowerCase())) cur[cur.length - 1] = alt; else cur.push(alt);
       }
-      if (emit()) arm(silence);
+      if (emit()) arm(speaking ? long() : silence);
     };
     r.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
@@ -90,6 +99,7 @@ export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
     r.onend = () => {
       if (ended) return;
       commit();
+      if (on && speaking) { speaking = false; arm(join(0) ? silence : wait); } // сеанс кончился, не сообщив о конце речи: тишина считается отсюда
       if (on) { try { start(); return; } catch { /* не запустилось — заканчиваем */ } }
       finish();
     };

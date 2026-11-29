@@ -160,7 +160,7 @@ export function talkView(set, tk) {
   if (tk.phase === 'listen') h += `<p class="sx-b u live" lang="de"><b>Вы</b><span class="tr-live">${esc(tk.live || '…')}</span></p>`;
   if (tk.phase === 'think') h += `<p class="sx-b p wait"><b>${P.name}</b>думает…</p>`;
   h += `</div><p class="tr-hint">${{ idle: tk.log.length ? (tk.err ? 'Партнёр не ответил. Попробуйте ещё раз.' : 'Нажмите «Говорить» и продолжайте разговор.') : `Ваш партнёр — ${P.name}. Начните разговор сами или пусть начнёт он. Пройдите по всем пунктам и в конце подведите итог.`,
-    listen: 'Говорите. Закончили реплику — нажмите «Готово» или помолчите три секунды.', think: '', speak: tk.log.length ? 'Слушайте партнёра…' : `Слушайте задание. Потом начните разговор: ваш партнёр — ${P.name}.` }[tk.phase]}</p>`;
+    listen: 'Говорите. Закончили реплику — нажмите «Готово» или помолчите пять секунд.', think: '', speak: tk.log.length ? 'Слушайте партнёра…' : `Слушайте задание. Потом начните разговор: ваш партнёр — ${P.name}.` }[tk.phase]}</p>`;
   let bar;
   if (tk.phase === 'listen') bar = '<button data-sx="tkstop" class="primary wide on">■ Готово</button>';
   else if (tk.phase === 'idle') bar = (tk.err ? '<button data-sx="tkretry" class="primary wide">Ответ партнёра ещё раз</button>' : '<button data-sx="tksay" class="primary wide">● Говорить</button>')

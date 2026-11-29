@@ -145,7 +145,7 @@ function trCard(mode = 'none') {
 // Пока распознавание не включилось, сказанное пропадает — поэтому экран честно пишет «включаю микрофон», а потом «слушаю»
 const MIC_WAIT = 'включаю микрофон…', MIC_ON = 'слушаю — говорите';
 const micWait = () => { const o = sxBody.querySelector('.tr-live'); if (o && (!o.textContent || o.textContent === '…')) o.textContent = MIC_WAIT; };
-const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = MIC_ON; };
+const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = MIC_ON; try { navigator.vibrate?.(40); } catch { /* вибрации нет */ } }; // короткая вибрация: можно говорить
 // Микрофон слушает, пока не нажали «Готово», не наступила тишина после слов или фраза не совпала с одной из принятых
 function trListen() {
   const p = X.cur.p, prev = X.ui.phase === 'res' ? X.ui.res : null; // prev — это повтор после ошибки: в счёт он не идёт
@@ -154,11 +154,15 @@ function trListen() {
   X.ui = { phase: 'listen', live: '', prev };
   sxDraw(true); micWait();
   V.dictate({
-    wait: 12000, silence: 3500, onReady: micOn,
+    wait: 15000, silence: 5000, onReady: micOn,
     onText: (t, a) => {
       heard = t; alts = a;
       const out = sxBody.querySelector('.tr-live'); if (out && t) out.textContent = t;
-      if (!hit && TR.judge(p, t, a).ok) hit = setTimeout(() => { if (V.busy() === 'dict') V.stopAll(); }, 700);
+      // Сама запись заканчивается раньше тишины, только когда фраза прозвучала целиком, слово в слово.
+      // «Почти совпало» (одно слово ещё не сказано или не распознано) — не повод обрывать: человек, возможно, договаривает.
+      clearTimeout(hit); hit = 0;
+      const j = TR.judge(p, t, a);
+      if (j.ok && j.score === 1) hit = setTimeout(() => { if (V.busy() === 'dict') V.stopAll(); }, 900);
     },
     onEnd: err => {
       clearTimeout(hit);
@@ -378,7 +382,7 @@ function tkListen() {
   Object.assign(tk, { phase: 'listen', live: '', err: false });
   tkDraw(); micWait();
   V.dictate({
-    wait: 15000, silence: 3000, onReady: micOn,
+    wait: 20000, silence: 5000, onReady: micOn,
     onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (!tkLive(tk) || tk.tok !== tok) return;

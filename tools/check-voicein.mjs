@@ -23,7 +23,7 @@ const err = [], need = (c, m) => { if (!c) err.push(m); };
   let text = '', alts = [], ready = 0, ended = null, t1 = 0;
   V.dictate({ onText: (t, a) => { text = t; alts = a; }, onReady: () => ready++, onEnd: e => { ended = e; t1 = Date.now(); } });
   need(ready === 0, 'готовность не должна сообщаться до onstart');
-  await sleep(200); need(ready === 1, 'onReady после onstart');
+  await sleep(1000); need(ready === 1, 'onReady после запуска');
   last.say([['ich komme aus der Ukraine', 'ich komme aus Ukraine']]);
   need(text === 'ich komme aus der Ukraine' && alts[0] === 'ich komme aus Ukraine', 'первый кусок и его вариант: ' + text + ' / ' + alts);
   last.end(); await sleep(10); // пауза: Android закончил сеанс, диктовка запустила новый
@@ -73,6 +73,25 @@ const err = [], need = (c, m) => { if (!c) err.push(m); };
   V.dictate({ onText: () => {}, onEnd: () => n++, wait: 2000, silence: 300 });
   await sleep(200); last.slow = 50; last.say([['hallo']]);
   await sleep(600); need(n === 1, 'тишина заканчивает диктовку');
+}
+// 6. Пока звучит речь, отсчёт тишины не обрывает запись, даже если текст с сервера запаздывает
+{
+  let n = 0;
+  V.dictate({ onText: () => {}, onEnd: () => n++, wait: 2000, silence: 300 });
+  await sleep(200); last.slow = 50; last.onaudiostart?.(); last.onspeechstart?.(); last.say([], 'ich möchte');
+  await sleep(900); need(n === 0, 'во время речи запись не обрывается');
+  last.onspeechend?.(); await sleep(600); need(n === 1, 'после конца речи тишина заканчивает диктовку');
+}
+// 7. Готовность объявляется по звуку с микрофона, а без него — через 0,7 с после запуска
+{
+  let ready = 0;
+  V.dictate({ onText: () => {}, onEnd: () => {}, onReady: () => ready++ });
+  await sleep(200); need(ready === 0, 'сеанс открылся, но звука ещё нет — рано говорить');
+  last.onaudiostart?.(); need(ready === 1, 'готовность по audiostart');
+  V.stopAll(true);
+  V.dictate({ onText: () => {}, onEnd: () => {}, onReady: () => ready++ });
+  await sleep(1000); need(ready === 2, 'готовность без audiostart — по времени');
+  V.stopAll(true);
 }
 console.log(err.length ? err.map(e => '✗ ' + e).join('\n') : 'Диктовка: все проверки прошли');
 process.exit(err.length ? 1 : 0);
