@@ -87,8 +87,20 @@ function voicePick(e) {
 const recBlobs = new Map(); // записи ответов живут, пока открыта страница приложения
 const sxBody = $('#sx-body'), sxBar = $('#sx-bar');
 let X = null; // { T, scr, set, part, sess, cur, ui, ex } — scr: hub | home | card | done | me | sets | task | exsel | exam | exdone | voice
+// Установка: Chrome сообщает, что приложение можно поставить, — событие сохраняется и запускается по кнопке
+let installEvt = null;
+const installState = () => (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'done' : installEvt ? 'ready' : 'manual');
+const installRedraw = () => { if (X && (X.scr === 'hub' || X.scr === 'voice')) sxDraw(true); };
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; installRedraw(); });
+addEventListener('appinstalled', () => { installEvt = null; toast('Приложение установлено: значок появился на главном экране', 6000); installRedraw(); });
+async function install() {
+  if (!installEvt) return toast(/iPhone|iPad/.test(navigator.userAgent) ? 'На iPhone: кнопка «Поделиться» → «На экран „Домой“»' : 'Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран». Если пункта нет, приложение уже установлено', 9000);
+  const e = installEvt; installEvt = null;
+  e.prompt(); await e.userChoice.catch(() => {});
+  installRedraw();
+}
 let recTick = 0, exTick = 0, spAi = null, tkAi = null, sxPlaying = false;
-const sxCtx = () => ({ st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
+const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
 const trEnv = () => ({ canDictate: V.canDictate, st: trSt() });
 const trSt = () => X.T.st('sp00');
 function trSave() { const st = trSt(); delete st.dr; X.T.save('sp00'); } // st.dr — счёт прежнего тренажёра, он больше не нужен
@@ -96,13 +108,14 @@ function sxDraw(keep = false) {
   const st = trSt(), day = TR.today(), c = sxCtx(), set = X.set && SPR.setOf(X.set);
   if (X.scr === 'card') { X.cur = X.sess ? TR.current(X.sess, st, st.me) : null; if (!X.cur) X.scr = X.sess ? 'done' : 'home'; }
   if (X.scr === 'done' && !X.sess) X.scr = 'home';
+  if (X.scr === 'recite') { if (!st.own?.on || !TR.sentences(st.own.text).length) X.scr = 'me'; else if (!X.ui?.rc) X.ui = { rc: true, phase: 'idle' }; }
   if (X.scr === 'talk' && !X.tk) X.scr = 'task';
   if ((X.scr === 'task' || X.scr === 'exam' || X.scr === 'exdone') && !set || X.scr === 'exam' && !X.ex) X.scr = 'hub';
   const v = ({
     hub: () => SPR.hubView(c), ref: () => SPR.refView(), sets: () => SPR.setsView(c), task: () => SPR.taskView(set, X.part, c), voice: () => SPR.voiceView(c),
     talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView(c), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
     home: () => ({ title: 'Phrasentrainer', ...TR.homeView(st, day, trEnv()) }), card: () => ({ title: 'Phrasentrainer', ...TR.cardView(X.cur, X.ui, X.sess, trEnv()) }),
-    done: () => ({ title: 'Phrasentrainer', ...TR.doneView(X.sess, st, day) }), me: () => ({ title: 'Meine Daten', ...TR.meView(st.me) }),
+    done: () => ({ title: 'Phrasentrainer', ...TR.doneView(X.sess, st, day) }), me: () => ({ title: 'Meine Daten', ...TR.meView(st.me, st.own) }), recite: () => ({ title: 'Mein Text', ...TR.reciteView(st.own, X.ui, trEnv()) }),
   })[X.scr]();
   if (X.scr === 'talk' && X.tk.exam && X.ex) Object.assign(v, { title: `Prüfung · ${set.title}`, pos: clock(X.ex.sec || 0) });
   const top = sxBody.scrollTop;
@@ -175,6 +188,28 @@ function trListen() {
     },
   });
 }
+// Свой текст поменялся: блоки тренажёра строятся заново, начатый заход по старым фразам бросается
+function ownApply() { TR.setOwn(trSt().own); X.sess = null; trSave(); }
+const ownLines = () => TR.sentences(trSt().own?.text).map(s => ['f1', s]);
+function rcListen() {
+  const st = trSt(), text = TR.ownClean(st.own.text);
+  let heard = '';
+  Sp.stop();
+  X.ui = { rc: true, phase: 'listen' };
+  sxDraw(); micWait();
+  V.dictate({
+    wait: 20000, silence: 8000, onReady: micOn, // рассказ длинный, в нём бывают паузы на вспомнить
+    onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
+    onEnd: err => {
+      if (X.scr !== 'recite' || X.ui.phase !== 'listen') return;
+      if (err) toast(err.message, 7000);
+      const r = TR.compare(text, heard), pct = Math.round(r.score * 100);
+      if (heard && pct > (st.own.best || 0)) { st.own.best = pct; trSave(); }
+      X.ui = { rc: true, phase: 'res', res: { ...r, heard } };
+      sxDraw();
+    },
+  });
+}
 function trNext(ok) {
   TR.answer(X.sess, trSt(), ok); trSave();
   trCard();
@@ -186,6 +221,14 @@ function trClick(el) {
     if (!s) return toast('Здесь пока нечего повторять');
     X.sess = s; trCard(act === 'more' ? 'replace' : 'push');
   } else if (act === 'home') history.back();
+  else if (act === 'src') {
+    const on = el.dataset.v === 'text';
+    if (!!st.own?.on === on) return;
+    st.own = { text: '', ...(st.own || {}), on }; ownApply(); sxDraw();
+  } else if (act === 'recite') { if (!ownLines().length) return toast('Сначала вставьте текст'); sxGo('recite', { ui: { rc: true, phase: 'idle' } }); }
+  else if (act === 'rc-say') rcListen();
+  else if (act === 'rc-hear') { if (!ownLines().length) return toast('Сначала вставьте текст'); trSpeak(ownLines(), true); }
+  else if (act === 'rc-show') { X.ui.show = !X.ui.show; sxDraw(true); }
   else if (act === 'me') sxGo('me');
   else if (act === 'reset') {
     if (!confirm('Стереть расписание и ступени всех фраз? «Мои данные» останутся.')) return;
@@ -217,6 +260,16 @@ const trMe = e => {
   trSave();
 };
 sxBody.addEventListener('change', trMe);
+// свой текст сохраняется по ходу набора; список предложений под ним и кнопка внизу обновляются на месте
+sxBody.addEventListener('input', debounce(e => {
+  const ta = e.target.closest?.('[data-mytext]');
+  if (!ta || !X || X.scr !== 'me') return;
+  const st = trSt(), text = TR.ownClean(ta.value);
+  if (text === (st.own?.text || '')) return;
+  st.own = { ...(st.own || {}), on: true, text, best: 0 }; ownApply();
+  sxBody.querySelector('.tr-ownlist').innerHTML = TR.ownPreview(st.own);
+  sxBar.innerHTML = TR.meView(st.me, st.own).bar;
+}, 500));
 sxBody.addEventListener('input', debounce(trMe, 400));
 
 // --- экран задания: запись, диктовка, самопроверка, разбор ИИ, образец
@@ -435,6 +488,7 @@ function sxClick(el) {
   if (act === 'tkstop') return V.stopAll();
   if (act === 'tkfirst' || act === 'tkretry') return tkReply();
   if (act === 'tkend') return tkEnd();
+  if (act === 'install') return install();
   if (act === 'go') sxGo(el.dataset.scr);
   else if (act === 'hub') history.back();
   else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part }, X.scr === 'task' ? 'replace' : 'push');
@@ -494,6 +548,7 @@ async function load() {
   S = { ...S, ...((await DB.get('settings')) || {}), ...setPending };
   applyTheme();
   if (!dirty.size) LES = (await DB.get('state')) || {};
+  TR.setOwn(LES.sp00?.own);
 }
 addEventListener('popstate', e => {
   if (!X) return;
@@ -503,7 +558,7 @@ addEventListener('popstate', e => {
 });
 // Вернулись в приложение: в другой вкладке могли поменять настройки или продвинуться в заданиях
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !X || ['card', 'exam', 'task', 'me'].includes(X.scr)) return;
+  if (document.hidden || !X || ['card', 'exam', 'task', 'me', 'recite', 'talk'].includes(X.scr)) return;
   await load(); sxDraw(true);
 });
 (async () => {

@@ -91,6 +91,7 @@ export function hubView(ctx) {
   h += item('data-sx="go" data-scr="ref"', 'Redemittel und Ablauf', 'Как проходит экзамен и готовые фразы для каждой части.', 'справочник');
   h += item('data-sx="go" data-scr="voice"', 'Einstellungen', 'Голос и скорость речи, проверка звука, ключ ИИ для разбора ответов.', ctx.hasKey() ? 'ключ ИИ задан' : 'ключ ИИ не задан');
   h += '</div>';
+  if (ctx.install() !== 'done') h += '<p class="sx-inst"><button data-sx="install">⤓ Установить приложение</button><span class="muted">Отдельный значок на телефоне, работает во весь экран.</span></p>';
   const bar = P.keys.length ? `<button class="primary wide" data-sx="go" data-scr="home">Фразы на сегодня · ${P.keys.length}</button>` : '';
   return { title: 'Sprechen B1', body: h, bar, pos: '' };
 }
@@ -214,6 +215,7 @@ export function voiceView(ctx) {
   h += '<p class="muted">Ключ нужен для разбора ответов и для партнёра-ИИ. Он хранится только на этом устройстве. Бесплатный ключ: aistudio.google.com/app/apikey → «Create API key».</p>';
   h += `<h2>Оформление</h2><div class="tr-form"><label>Тема<select data-set="theme">${THEMES.map(([id, name]) => `<option value="${id}"${id === set.theme ? ' selected' : ''}>${name}</option>`).join('')}</select></label></div>`;
   h += '<p class="muted">Прогресс и настройки хранятся только на этом устройстве.</p>';
+  h += `<h2>Установка</h2>${ctx.install() === 'done' ? '<p class="muted">Приложение установлено и открыто как отдельное.</p>' : '<p class="sx-inst"><button data-sx="install">⤓ Установить приложение</button><span class="muted">Если кнопка не открывает окно установки: меню браузера (⋮) → «Установить приложение» или «Добавить на главный экран».</span></p>'}`;
   return { title: 'Einstellungen', body: h, bar: '', pos: '' };
 }
 

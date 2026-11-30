@@ -191,3 +191,13 @@ a { color: var(--accent); }
 .sx-dlg .sx-b { max-width: 100%; font-size: 16px; margin-bottom: 6px; }
 #sx-bar button:disabled { opacity: .6; cursor: default; }
 #v-sprechen[data-scr=talk] #sx-bar { min-height: calc(136px + env(safe-area-inset-bottom)); }
+
+/* свой текст рассказа о себе и кнопка установки */
+.tr-src { display: flex; gap: 8px; margin: 10px 0 4px; }
+.tr-src button { flex: 1; }
+.tr-src button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg)); font-weight: 600; }
+.tr-own { min-height: 9em; margin-top: 10px; }
+.tr-ownlist p i { font-style: normal; color: var(--muted); font-size: 13px; margin-right: 4px; font-family: system-ui, sans-serif; }
+.tr-de.tr-long { font-size: 19px; font-weight: 500; min-height: 0; }
+.sx-inst { display: flex; flex-direction: column; gap: 6px; margin: 16px 0 4px; font-size: 13.5px; }
+.sx-inst button { align-self: flex-start; }

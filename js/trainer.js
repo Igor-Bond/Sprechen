@@ -1,7 +1,8 @@
 // Тренажёр фраз (Phrasentrainer): логика и разметка, без обращения к странице — её ведёт app.js.
 // Фраза проходит ступени: повторить за голосом → с пропусками → по памяти → в разговоре. Ошибка возвращает на ступень назад.
 // Пройденная фраза приходит на повторение через 1, 3, 7, 14 и 30 дней (ящики b = 1…5); ошибка на повторении сдвигает ящик назад.
-// Состояние в st (запись sp00): st.tr[«блок.ключ»] = { s: ступень, b: ящик, due: день повторения }, st.me — «Мои данные».
+// Состояние в st (запись sp00): st.tr[«блок.ключ»] = { s: ступень, b: ящик, due: день повторения }, st.me — «Мои данные»,
+// st.own = { on, text, best } — свой текст рассказа о себе: если он включён, блок «sich vorstellen» заменяется блоком из его предложений.
 import { DRILLS, PROFILE } from './data/phrases.js';
 
 export { DRILLS, PROFILE };
@@ -41,11 +42,15 @@ export function expand(p) {
   return m[1].split('|').flatMap(a => expand(p.slice(0, m.index) + a + p.slice(m.index + m[0].length)));
 }
 
-export const ALL = DRILLS.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it })));
-const byKey = new Map(ALL.map(x => [x.key, x]));
+// LIST — блоки тренажёра: готовые, а при своём тексте — блок «Mein Text» вместо «sich vorstellen». Меняет его setOwn().
+let LIST = DRILLS, byKey = new Map();
+export let ALL = [];
+function index() { ALL = LIST.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it }))); byKey = new Map(ALL.map(x => [x.key, x])); }
+index();
 // Фраза целиком: подсказка, образец, все принятые формулировки, несколько из них для показа, ступени
 export function phrase(key, me) {
   const { d, it } = byKey.get(key), sl = slots(me);
+  if (it.own) return { key, block: d, task: true, ru: it.cue, de: it.de, accept: [it.de], also: [], q: '', steps: ['rep', 'gap', 'ru'] };
   const de = expand(fill(it.de, sl))[0], pats = (it.ok || []).map(p => expand(fill(p, sl)));
   const accept = [...new Set([de, ...pats.flat()])];
   const norm = s => words(s).join(' '), seen = new Set([norm(de)]), also = [];
@@ -112,6 +117,45 @@ export function judge(p, heard, alts = []) {
   }
   return { ...best, heard: (best.ok ? best.said : heard) || '', ok: !!heard && best.ok };
 }
+// ---------- свой текст: рассказ о себе, который человек написал сам и хочет выучить
+const ABBR = /(^|\s)(\d+|\p{L}|bzw|ca|Nr|Str|Dr|Tel)\.$/u; // «am 5. Mai», «z. B.» — точка не конец предложения
+// Длинное предложение (больше 16 слов) делится по запятым на куски от восьми слов: такую фразу не сказать на одном дыхании
+function chunk(s) {
+  if (words(s).length <= 16) return [s];
+  const out = []; let cur = '';
+  for (const part of s.split(/(?<=,)\s+/)) { cur = cur ? cur + ' ' + part : part; if (words(cur).length >= 8) { out.push(cur); cur = ''; } }
+  if (cur) { if (out.length && words(cur).length < 4) out[out.length - 1] += ' ' + cur; else out.push(cur); }
+  return out;
+}
+export const ownClean = text => String(text ?? '').replace(/[\[\]{}|<>]/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, 4000);
+export function sentences(text) {
+  const out = [];
+  for (const line of ownClean(text).split('\n')) {
+    let cur = '';
+    for (const piece of line.split(/(?<=[.!?…])\s+/)) {
+      cur = cur ? cur + ' ' + piece : piece;
+      if (ABBR.test(cur) || words(cur).length < 3) continue; // сокращение или обрывок вроде «Hallo!» — приклеивается к следующему
+      out.push(...chunk(cur)); cur = '';
+    }
+    if (words(cur).length) { if (out.length && words(cur).length < 3) out[out.length - 1] += ' ' + cur; else out.push(...chunk(cur)); }
+  }
+  return out.slice(0, 40);
+}
+const hash = s => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+const head = s => s.split(/\s+/).slice(0, 2).join(' ');
+// Ключ предложения — отпечаток его слов: поправили одно предложение — заново учится только оно
+export function setOwn(own) {
+  const parts = own?.on ? sentences(own.text) : [], seen = new Set();
+  const items = parts.map((de, i) => {
+    let k = hash(words(de).join(' ')); while (seen.has(k)) k += 'x'; seen.add(k);
+    const prev = parts[i - 1];
+    return { k, de, own: true, cue: `Предложение ${i + 1} из ${parts.length}${prev ? ` — после «${prev.length > 70 ? '…' + prev.slice(-60) : prev}»` : ' — начало рассказа'}. Первые слова: «${head(de)} …»` };
+  });
+  LIST = items.length ? [{ id: 'mt', title: 'Mein Text', ru: 'Ваш рассказ о себе — по предложениям', mine: true, items }, ...DRILLS.filter(d => !d.mine)] : DRILLS;
+  index();
+}
+export const ownOn = () => LIST !== DRILLS;
+
 // Текст с пропусками: каждое второе слово и все длинные оставляют только первую букву
 export function gapText(de) {
   return de.split(/\s+/).map((w, i) => {
@@ -125,7 +169,7 @@ export function gapText(de) {
 const kindOf = (t, day) => (!t ? 'new' : !t.b ? 'learn' : t.due <= day ? 'due' : 'wait');
 export function stats(st, day) {
   const sum = { total: 0, fresh: 0, learn: 0, due: 0, known: 0, solid: 0, tomorrow: 0 };
-  const blocks = DRILLS.map(d => {
+  const blocks = LIST.map(d => {
     const b = { id: d.id, title: d.title, ru: d.ru, mine: !!d.mine, total: d.items.length, fresh: 0, learn: 0, due: 0, known: 0, solid: 0, tomorrow: 0 };
     for (const it of d.items) {
       const t = st.tr?.[`${d.id}.${it.k}`], k = kindOf(t, day);
@@ -192,14 +236,14 @@ export function homeView(st, day, env) {
   h += `<p class="tr-big">${P.keys.length ? `Сегодня: ${[P.due && `повторить ${P.due}`, P.old - P.due > 0 && `доучить ${P.old - P.due}`, P.fresh && `новых ${P.fresh}`].filter(Boolean).join(' · ')}` : 'На сегодня всё повторено'}</p>`;
   h += `<p class="muted">Пройдено ${S.known} из ${S.total}, из них закреплено ${S.solid}.${S.tomorrow ? ` Завтра на повторение: ${S.tomorrow}.` : ''}</p></div>`;
   if (!env.canDictate) h += '<p class="tr-note">Распознавание речи в этом браузере недоступно: говорите вслух, открывайте ответ и отмечайте сами, знали ли вы фразу.</p>';
-  if (!st.me) h += `<p class="tr-note">Фразы о себе пока про условного человека из примера. ${btn('me', 'Заполнить мои данные')}</p>`;
+  if (!st.me && !ownOn()) h += `<p class="tr-note">Фразы о себе пока про условного человека из примера. ${btn('me', 'Заполнить мои данные')}</p>`;
   h += '<h2>Блоки</h2><div class="tr-blocks">';
   for (const b of S.blocks) {
     const state = [b.due && `сегодня ${b.due}`, b.learn && `в работе ${b.learn}`, b.fresh && `новых ${b.fresh}`].filter(Boolean).join(' · ') || 'всё пройдено';
     h += `<button class="tr-block" data-tr="block" data-id="${b.id}"><b lang="de">${esc(b.title)}</b><span>${esc(b.ru)}</span>
 <span class="tr-st">пройдено ${b.known} из ${b.total} · ${state}</span><i class="prog"><i style="width:${Math.round(100 * b.known / b.total)}%"></i></i></button>`;
   }
-  h += `</div><p class="btns">${btn('me', 'Мои данные')}${S.total - S.fresh ? btn('reset', 'Сбросить прогресс') : ''}</p>`;
+  h += `</div><p class="btns">${btn('me', 'Мои данные и мой текст')}${S.total - S.fresh ? btn('reset', 'Сбросить прогресс') : ''}</p>`;
   h += `<details class="tr-how"><summary>Как устроен тренажёр</summary>
 <p>Каждая фраза проходит ступени: сначала вы повторяете её за голосом, глядя в текст; потом говорите по тексту с пропусками; потом — по памяти, по русской подсказке; а там, где это уместно, отвечаете ею на реплику собеседника. Ошибка возвращает на ступень назад, и фраза приходит снова через две-три карточки.</p>
 <p>Фраза, прошедшая все ступени, возвращается на повторение через 1, 3, 7, 14 и 30 дней. Если на повторении она забылась, срок сокращается.</p>
@@ -210,10 +254,14 @@ export function homeView(st, day, env) {
 }
 
 const dots = (n, s) => `<span class="tr-dots">${Array.from({ length: n }, (_, i) => `<i class="${i < s ? 'done' : i === s ? 'on' : ''}"></i>`).join('')}</span>`;
-function marked(text, marks) {
-  const w = text.split(/\s+/);
-  if (w.length !== marks.length) return esc(text); // дефис или цифра внутри слова: слова не сопоставить один к одному
-  return w.map((x, i) => `<span class="${marks[i] ? 'hit' : 'miss'}">${esc(x)}</span>`).join(' ');
+export function marked(text, marks) {
+  let i = 0;
+  return text.split(/\s+/).map(x => {
+    const n = words(x).length; // «E-Mail» при сверке — два слова, тире — ни одного
+    if (!n) return esc(x);
+    const ok = marks.slice(i, i + n).every(Boolean); i += n;
+    return `<span class="${ok ? 'hit' : 'miss'}">${esc(x)}</span>`;
+  }).join(' ');
 }
 // v: { p, s, step, isNew } из current(); ui: { phase: 'ask' | 'listen' | 'res', res, live, known }; sess; env: { canDictate }
 export function cardView(v, ui, sess, env) {
@@ -258,9 +306,19 @@ export function doneView(sess, st, day) {
 const sel = (name, list, val, text = x => `${x[0]} — ${x[1]}`) => `<select data-me="${name}">${list.map((x, i) => { const v = typeof val === 'number' ? i : x[0]; return `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(text(x))}</option>`; }).join('')}</select>`;
 const inp = (name, val, ph) => `<input data-me="${name}" type="text" lang="de" autocomplete="off" autocapitalize="words" spellcheck="false" value="${esc(val)}" placeholder="${esc(ph)}">`;
 export const mePreview = me => DRILLS.find(d => d.mine).items.map(it => `<p lang="de">${esc(phrase(`d1.${it.k}`, me).de)}</p>`).join('');
-export function meView(me) {
+export const ownPreview = own => { const s = sentences(own?.text); return s.length ? `<p class="muted">Предложений для заучивания: ${s.length}${s.length === 40 ? ' (больше сорока не берётся)' : ''}. Так текст будет разбит:</p>` + s.map((x, i) => `<p lang="de"><i>${i + 1}</i> ${esc(x)}</p>`).join('') : '<p class="muted">Вставьте текст — ниже появятся предложения, по которым он будет учиться.</p>'; };
+export function meView(me, own) {
+  const src = `<p class="muted">Рассказ о себе (Teil 1) можно учить двумя способами — выберите один.</p><div class="tr-src">${btn('src', 'Фразы из моих данных', own?.on ? '' : 'on').replace('<button', '<button data-v="data"')}${btn('src', 'Мой текст', own?.on ? 'on' : '').replace('<button', '<button data-v="text"')}</div>`;
+  if (own?.on) {
+    const n = sentences(own.text).length;
+    let h = src + '<p class="muted">Вставьте сюда свою заготовку на немецком. В тренажёре она заменит блок «sich vorstellen»: каждое предложение проходит ступени — повторить за голосом, с пропусками, по памяти — и возвращается на повторение по дням. Если поправить одно предложение, заново учиться будет только оно.</p>';
+    h += `<textarea class="sp-text tr-own" data-mytext rows="9" lang="de" spellcheck="false" autocapitalize="sentences" placeholder="Ich heiße … Ich komme aus … Ich wohne seit … in …">${esc(own.text || '')}</textarea>`;
+    h += `<p class="btns">${btn('rc-hear', '▶ Прослушать текст')}${btn('recite', 'Рассказать целиком')}</p>`;
+    h += `<div class="tr-prev tr-ownlist">${ownPreview(own)}</div>`;
+    return { body: h, bar: n ? btn('block', `Учить по предложениям · ${n}`, 'primary wide').replace('<button', '<button data-id="mt"') : btn('home', 'Готово', 'primary wide'), pos: '' };
+  }
   const d = PROFILE.def, m = { ...d, ...(me || {}) }, other = !PROFILE.lands.some(l => l[0] === m.land);
-  let h = '<p class="muted">Из этих данных строятся фразы блока «sich vorstellen». Выбирайте готовые варианты; своим текстом вписываются только город и профессия — по-немецки.</p><div class="tr-form">';
+  let h = src + '<p class="muted">Из этих данных строятся фразы блока «sich vorstellen». Выбирайте готовые варианты; своим текстом вписываются только город и профессия — по-немецки.</p><div class="tr-form">';
   h += `<label>Страна<select data-me="land">${PROFILE.lands.map(l => `<option value="${l[0]}"${l[0] === m.land ? ' selected' : ''}>${l[1]} — aus ${l[2]}</option>`).join('')}<option value="other"${other ? ' selected' : ''}>другая страна…</option></select></label>`;
   h += `<label${other ? '' : ' hidden'} data-own>Ich komme aus …${inp('aus', m.aus || '', 'Serbien, der Slowakei')}</label><label${other ? '' : ' hidden'} data-own>«У нас в стране» — in …${inp('inl', m.inl || '', 'in Serbien, in der Slowakei')}</label>`;
   h += `<label>Сколько вы в Германии${sel('seit', PROFILE.seit, m.seit, x => `${x[1]} — ${x[0]}`)}</label>`;
@@ -274,4 +332,24 @@ export function meView(me) {
   h += `<label>Свободное время${sel('hobby', PROFILE.hobby, +m.hobby || 0, x => `${x[2]} — ${x[0]} ${x[1]}`)}</label></div>`;
   h += `<h2>Ваши фразы</h2><div class="tr-prev">${mePreview(me)}</div>`;
   return { body: h, bar: btn('home', 'Готово', 'primary wide'), pos: '' };
+}
+// Рассказ целиком: текст скрыт, микрофон слушает до кнопки или долгой тишины, потом видно, какие слова не прозвучали
+export function reciteView(own, ui, env) {
+  const text = ownClean(own?.text), res = ui.res;
+  let h = '<div class="tr-card">', bar;
+  if (ui.phase === 'res') {
+    const pct = Math.round(res.score * 100);
+    h += `<p class="tr-res ${pct >= 90 ? 'good' : 'bad'}">${res.heard ? `Прозвучало ${pct}% слов текста${pct >= 90 ? ' — отлично.' : '. Красным — слова, которых не было слышно.'}` : 'Ничего не распознано — скажите громче и ближе к микрофону.'}</p>`;
+    h += `<p class="tr-de tr-long" lang="de">${res.heard ? marked(text, res.marks) : esc(text)}</p>`;
+    if (res.heard) h += `<p class="tr-heard"><i>Распознано</i>${esc(res.heard)}</p>`;
+    bar = (env.canDictate ? btn('rc-say', '● Ещё раз', 'primary wide') : '') + btn('rc-hear', '▶ Послушать') + btn('home', 'Назад');
+  } else {
+    h += `<p class="tr-hint">${ui.phase === 'listen' ? 'Рассказывайте. Закончили — нажмите «Готово».' : env.canDictate ? 'Расскажите весь текст по памяти. Подглядывать можно, но лучше после.' : 'Распознавание речи в этом браузере недоступно: расскажите текст вслух и сверьтесь с ним сами.'}</p>`;
+    h += ui.show ? `<p class="tr-de tr-long" lang="de">${esc(text)}</p>` : `<p class="tr-de hid">· · ·</p>`;
+    if (own?.best) h += `<p class="muted">Лучший результат: ${own.best}% слов.</p>`;
+    h += `<p class="tr-heard live"${ui.phase === 'listen' ? '' : ' hidden'}><i>Слышу</i><span class="tr-live">…</span></p>`;
+    bar = ui.phase === 'listen' ? btn('stop', '■ Готово', 'primary wide on')
+      : (env.canDictate ? btn('rc-say', '● Рассказать', 'primary wide') : '') + btn('rc-hear', '▶ Послушать') + btn('rc-show', ui.show ? 'Скрыть текст' : 'Показать текст');
+  }
+  return { body: h + '</div>', bar, pos: '' };
 }

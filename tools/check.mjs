@@ -104,6 +104,21 @@ for (const d of DRILLS) {
   if (!TR.judge(yr, 'ich komme aus der Ukraine und lebe seit 1 Jahr in Deutschland').ok) err.push('«seit 1 Jahr» должно засчитываться');
   if (!TR.judge(TR.phrase('d1.herkunft'), 'Ich komme aus der Ukraine und wohne seit 2 Jahren in Deutschland').ok) err.push('«seit 2 Jahren» и wohne должны засчитываться');
   if (TR.judge(TR.phrase('d5.nicht'), 'Am Sonntag kann ich leider nicht').ok) err.push('Sonntag вместо Samstag не должно засчитываться');
+  { // свой текст: разбиение на предложения и блок вместо «sich vorstellen»
+    const s = TR.sentences('Hallo! Ich heiße Anna Kowalska. Ich bin am 5. Mai 1990 geboren.\nIch wohne seit zwei Jahren in Kassel, ich arbeite als Verkäuferin in einem großen Supermarkt, und in meiner Freizeit gehe ich gern mit meinen Kindern spazieren.');
+    if (s.length !== 4 || s[0] !== 'Hallo! Ich heiße Anna Kowalska.' || !/5\. Mai 1990/.test(s[1])) err.push('свой текст: предложения разбиты не так: ' + JSON.stringify(s));
+    const n0 = TR.ALL.length;
+    TR.setOwn({ on: true, text: s.join(' ') });
+    const mine = TR.ALL.filter(x => x.d.id === 'mt');
+    if (mine.length !== 4 || TR.ALL.some(x => x.d.id === 'd1')) err.push('свой текст должен заменять блок d1');
+    const p = TR.phrase(mine[1].key);
+    if (!TR.judge(p, 'ich bin am 5 Mai 1990 geboren').ok || p.steps.length !== 3) err.push('предложение своего текста должно сверяться и идти три ступени');
+    const key = mine[0].key; TR.setOwn({ on: true, text: s[0] + ' Ich komme aus Polen.' });
+    if (TR.ALL.filter(x => x.d.id === 'mt')[0].key !== key) err.push('ключ неизменённого предложения должен сохраняться');
+    TR.setOwn({ on: false, text: s.join(' ') });
+    if (TR.ALL.length !== n0 || TR.ownOn()) err.push('выключенный свой текст должен возвращать готовые блоки');
+    if (!/class="miss">E-Mail/.test(TR.marked('Meine E-Mail ist neu', TR.compare('Meine E-Mail ist neu', 'meine ist neu').marks))) err.push('отметки слов с дефисом');
+  }
   { // распознавание: выпавшее слово, почти совпавшее слово, слитное написание, варианты распознавания
     const C = (target, heard) => TR.compare(target, heard).ok;
     if (!C('Am Samstag kann ich leider nicht', 'am Samstag kann leider nicht')) err.push('одно выпавшее слово во фразе из шести должно прощаться');
