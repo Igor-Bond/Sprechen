@@ -50,7 +50,7 @@ index();
 // Фраза целиком: подсказка, образец, все принятые формулировки, несколько из них для показа, ступени
 export function phrase(key, me) {
   const { d, it } = byKey.get(key), sl = slots(me);
-  if (it.own) return { key, block: d, task: true, ru: it.cue, de: it.de, accept: [it.de], also: [], q: '', steps: ['rep', 'gap', 'ru'] };
+  if (it.own) return { key, block: d, task: true, ru: it.cue, de: it.de, accept: [it.de, ...it.alt], also: [], q: '', steps: ['rep', 'gap', 'ru'] };
   const de = expand(fill(it.de, sl))[0], pats = (it.ok || []).map(p => expand(fill(p, sl)));
   const accept = [...new Set([de, ...pats.flat()])];
   const norm = s => words(s).join(' '), seen = new Set([norm(de)]), also = [];
@@ -59,9 +59,16 @@ export function phrase(key, me) {
 }
 
 // ---------- сверка с распознанной речью
-// Распознавание пишет числа цифрами и путает das/dass — это не ошибки говорящего
-const NUM = ['null', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'];
-const words = s => String(s).toLowerCase().replace(/ß/g, 'ss').replace(/nochmal/g, 'noch mal').replace(/[^a-zäöüа-яё0-9\s]/gi, ' ').split(/\s+/).filter(Boolean).map(w => (w !== '1' && NUM[w]) || TWIN[w] || w);
+// Распознавание пишет числа то цифрами, то словами и путает das/dass — это не ошибки говорящего.
+// Числа от 0 до 99 приводятся к цифрам: «achtzehn» = «18», «vierundvierzig» = «44». «ein/eine» остаётся словом — это ещё и артикль.
+const NUMW = (() => {
+  const u = ['null', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf', 'dreizehn', 'vierzehn', 'fünfzehn', 'sechzehn', 'siebzehn', 'achtzehn', 'neunzehn'];
+  const t = ['zwanzig', 'dreissig', 'vierzig', 'fünfzig', 'sechzig', 'siebzig', 'achtzig', 'neunzig'], m = {};
+  u.forEach((w, i) => { m[w] = String(i); });
+  t.forEach((w, i) => { m[w] = String(20 + 10 * i); for (let k = 1; k < 10; k++) m[(k === 1 ? 'ein' : u[k]) + 'und' + w] = String(20 + 10 * i + k); });
+  return m;
+})();
+const words = s => String(s).toLowerCase().replace(/ß/g, 'ss').replace(/nochmal/g, 'noch mal').replace(/[^a-zäöüа-яё0-9\s]/gi, ' ').split(/\s+/).filter(Boolean).map(w => NUMW[w] || TWIN[w] || w);
 const TWIN = { dass: 'das', gerne: 'gern', alleine: 'allein', einmal: 'mal',eineinhalb: 'anderthalb', selber: 'selbst' };
 // Расстояние между словами в правках (вставка, удаление, замена буквы), не больше max + 1
 function dist(a, b, max) {
@@ -77,7 +84,8 @@ function dist(a, b, max) {
 // Распознавание ошибается в одной-двух буквах («einen» вместо «einem», «Artzt»): длинное слово с одной правкой (от восьми букв — с двумя) считается услышанным.
 // Короткие слова сверяются точно: в них одна буква меняет смысл (ich/ist, in/im, der/den).
 const near = (a, b) => a.length >= 5 && b.length >= 4 && a[0] === b[0] && dist(a, b, a.length >= 8 ? 2 : 1) <= (a.length >= 8 ? 2 : 1);
-const same = (a, b) => a === b || (b === '1' && /^ein(e[mnrs]?|s)?$/.test(a)) || near(a, b); // «1 Kind» = «ein Kind», «seit 1 Jahr» = «seit einem Jahr»
+const EIN = /^ein(e[mnrs]?|s)?$/;
+const same = (a, b) => a === b || (b === '1' && EIN.test(a)) || (a === '1' && EIN.test(b)) || near(a, b); // «1 Kind» = «ein Kind», «seit 1 Jahr» = «seit einem Jahr»
 // Слитно или раздельно — решает распознавание, а не говорящий: «Deutsch Kurs» = «Deutschkurs», «kennenlernen» = «kennen lernen»
 function glue(a, b) {
   const A = new Set(a), out = [];
@@ -143,13 +151,15 @@ export function sentences(text) {
 }
 const hash = s => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const head = s => s.split(/\s+/).slice(0, 2).join(' ');
-// Ключ предложения — отпечаток его слов: поправили одно предложение — заново учится только оно
+// Ключ предложения — отпечаток его слов: поправили одно предложение — заново учится только оно.
+// own.alt[ключ] — как распознавание слышит это предложение, когда человек подтвердил «я сказал верно»: имена и названия
+// оно пишет по-своему, и в следующий раз такой вариант засчитается сам.
 export function setOwn(own) {
   const parts = own?.on ? sentences(own.text) : [], seen = new Set();
   const items = parts.map((de, i) => {
     let k = hash(words(de).join(' ')); while (seen.has(k)) k += 'x'; seen.add(k);
     const prev = parts[i - 1];
-    return { k, de, own: true, cue: `Предложение ${i + 1} из ${parts.length}${prev ? ` — после «${prev.length > 70 ? '…' + prev.slice(-60) : prev}»` : ' — начало рассказа'}. Первые слова: «${head(de)} …»` };
+    return { k, de, own: true, alt: own.alt?.[k] || [], cue: `Предложение ${i + 1} из ${parts.length}${prev ? ` — после «${prev.length > 70 ? '…' + prev.slice(-60) : prev}»` : ' — начало рассказа'}. Первые слова: «${head(de)} …»` };
   });
   LIST = items.length ? [{ id: 'mt', title: 'Mein Text', ru: 'Ваш рассказ о себе — по предложениям', mine: true, items }, ...DRILLS.filter(d => !d.mine)] : DRILLS;
   index();
@@ -271,11 +281,11 @@ export function cardView(v, ui, sess, env) {
   h += `<p class="tr-ru${step === 'talk' ? ' small' : ''}"><i>${p.task ? 'Задача' : 'Перевод'}</i>${esc(p.ru)}</p>`;
   if (answered) {
     h += `<p class="tr-de" lang="de">${res.heard ? marked(res.text, res.marks) : esc(p.de)}</p>`;
-    if (res.heard && res.text !== p.de) h += `<p class="tr-also"><i>Образец</i><span lang="de">${esc(p.de)}</span></p>`;
+    if (res.heard && words(res.text).join(' ') !== words(p.de).join(' ')) h += `<p class="tr-also"><i>Образец</i><span lang="de">${esc(p.de)}</span></p>`;
     const verdict = res.self ? 'Засчитано.' : res.ok ? 'Верно.' : res.retry ? '<span class="good">Теперь верно.</span>' : !res.heard ? (res.skip ? 'Посмотрите ответ и повторите его вслух.' : 'Ничего не распознано — скажите громче и ближе к микрофону.') : 'Пока не совпало: красным — слова, которых не было слышно.';
     h += `<p class="tr-res ${res.ok ? 'good' : 'bad'}">${verdict}</p>`;
     if (res.heard) h += `<p class="tr-heard"><i>Распознано</i>${esc(res.heard)}</p>`;
-    if (!res.ok && res.heard && !res.retry) h += `<p class="tr-self">Распознавание ошиблось? ${btn('yes', 'Я сказал верно')}</p>`;
+    if (!res.ok && res.heard && !res.retry) h += `<p class="tr-self">Распознавание ошиблось? ${btn('yes', 'Я сказал верно')}${p.block.id === 'mt' ? '<span class="muted"> — такой вариант запомнится и дальше будет засчитываться.</span>' : ''}</p>`;
     const also = p.also.filter(x => x !== res.text);
     if (also.length) h += `<p class="tr-also"><i>Можно и так</i>${also.map(x => `<span lang="de">${esc(x)}</span>`).join('')}</p>`;
     if (!res.ok && !sess.free) h += `<p class="muted">Фраза вернётся через пару карточек${s ? ', на ступень ниже' : ''}.</p>`;

@@ -210,6 +210,14 @@ function rcListen() {
     },
   });
 }
+// «Я сказал верно» в своём тексте: услышанный вариант запоминается за этим предложением (не больше трёх)
+function ownLearn() {
+  const p = X.cur?.p, heard = X.ui.res?.heard, st = trSt();
+  if (!p || p.block.id !== 'mt' || !heard || !st.own) return;
+  const list = (st.own.alt ||= {})[p.key.slice(3)] ||= [];
+  if (!list.includes(heard)) { list.push(heard); if (list.length > 3) list.shift(); }
+  TR.setOwn(st.own); trSave();
+}
 function trNext(ok) {
   TR.answer(X.sess, trSt(), ok); trSave();
   trCard();
@@ -240,7 +248,7 @@ function trClick(el) {
     const p = X.cur.p;
     X.ui = { phase: 'res', res: { ok: false, heard: '', text: p.de, marks: [], skip: true, ask: !V.canDictate } };
     sxDraw(); trSpeak([['f1', p.de]]);
-  } else if (act === 'yes') { if (X.ui.res.ask) trNext(true); else { Object.assign(X.ui.res, { ok: true, self: true }); sxDraw(true); } }
+  } else if (act === 'yes') { if (X.ui.res.ask) trNext(true); else { ownLearn(); Object.assign(X.ui.res, { ok: true, self: true }); sxDraw(true); } }
   else if (act === 'no') trNext(false);
   else if (act === 'next') trNext(X.ui.res.ok);
 }

@@ -119,6 +119,19 @@ for (const d of DRILLS) {
     if (TR.ALL.length !== n0 || TR.ownOn()) err.push('выключенный свой текст должен возвращать готовые блоки');
     if (!/class="miss">E-Mail/.test(TR.marked('Meine E-Mail ist neu', TR.compare('Meine E-Mail ist neu', 'meine ist neu').marks))) err.push('отметки слов с дефисом');
   }
+  { // числа словами и цифрами, запомненный вариант распознавания в своём тексте
+    const C = (target, heard) => TR.compare(target, heard).ok;
+    if (!C('Sie sind neun und achtzehn Jahre alt', 'sie sind 9 und 18 Jahre alt')) err.push('«18» должно засчитываться как «achtzehn»');
+    if (!C('Ich bin 44 Jahre alt', 'ich bin vierundvierzig Jahre alt')) err.push('«vierundvierzig» должно засчитываться как «44»');
+    if (!C('Ich bin seit 1 Jahr hier', 'ich bin seit einem Jahr hier')) err.push('«einem Jahr» должно засчитываться как «1 Jahr»');
+    if (C('Ich habe drei Kinder', 'ich habe zwei Kinder')) err.push('другое число засчитываться не должно');
+    const text = 'Wir wohnen in Polen, in Rzeszów.', own = { on: true, text };
+    TR.setOwn(own); const key = TR.ALL.find(x => x.d.id === 'mt').key;
+    if (TR.judge(TR.phrase(key), 'wir wohnen in Polen in Schöffe').ok) err.push('неузнанное название без подтверждения засчитываться не должно');
+    own.alt = { [key.slice(3)]: ['wir wohnen in Polen in Schöffe'] }; TR.setOwn(own);
+    if (!TR.judge(TR.phrase(key), 'wir wohnen in Polen in Schöffe').ok) err.push('подтверждённый вариант распознавания должен засчитываться');
+    TR.setOwn(null);
+  }
   { // распознавание: выпавшее слово, почти совпавшее слово, слитное написание, варианты распознавания
     const C = (target, heard) => TR.compare(target, heard).ok;
     if (!C('Am Samstag kann ich leider nicht', 'am Samstag kann leider nicht')) err.push('одно выпавшее слово во фразе из шести должно прощаться');
