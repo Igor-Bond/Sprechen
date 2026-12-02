@@ -2,7 +2,12 @@
 // Запись живёт только в памяти страницы. Распознавание в Chrome идёт через серверы Google и требует интернета.
 const Rec = () => globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 export const canRecord = !!(globalThis.navigator?.mediaDevices?.getUserMedia && globalThis.MediaRecorder);
-export const canDictate = !!Rec();
+// Два движка распознавания. Браузерный (Web Speech) работает без ключа, но на телефоне теряет слова на паузах.
+// Whisper (large-v3-turbo на серверах Groq) включается своим бесплатным ключом: запись идёт сплошная и отправляется после ответа.
+let engine = { key: '' };
+export let canDictate = !!Rec();
+export const engineName = () => (engine.key && canRecord ? 'whisper' : Rec() ? 'browser' : '');
+export function setEngine(e) { engine = { key: String(e?.key || '').trim() }; canDictate = !!engineName(); }
 
 let active = null; // { kind: 'rec' | 'dict', stop() }
 export const busy = () => active?.kind || '';
@@ -37,7 +42,86 @@ export async function record({ onStop, maxSec = 300 }) {
 // Остановка не ждёт сервер: на последние слова даётся GRACE миллисекунд, дальше берётся то, что уже услышано.
 // stopAll(true) заканчивает сразу — когда текст нужен вызывающему в ту же секунду.
 const GRACE = 450;
-export function dictate({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
+// onState('send') — запись ушла на распознавание (только Whisper); hint — имена и названия, которые распознаванию стоит знать.
+export function dictate(opts) { return engineName() === 'whisper' ? dictateWhisper(opts) : dictateBrowser(opts); }
+
+const WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions', MAX_REC = 300000;
+// На тишине Whisper иногда «слышит» титры из обучающих видео — такие хвосты убираются
+const HALLU = /(Untertitel(ung)?\s+(der|von|im Auftrag)\b.*$|Vielen Dank fürs Zuschauen[.!]?|\S*Amara\.org\S*|Copyright WDR.*$)/gi;
+async function transcribe(blob, hint) {
+  const fd = new FormData(), type = blob.type || 'audio/webm';
+  fd.append('file', blob, 'speech.' + (type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'));
+  fd.append('model', 'whisper-large-v3-turbo'); fd.append('language', 'de'); fd.append('temperature', '0'); fd.append('response_format', 'json');
+  if (hint) fd.append('prompt', String(hint).slice(0, 300));
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+  let r;
+  try { r = await fetch(WHISPER_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + engine.key }, body: fd, signal: ctl.signal }); }
+  catch { throw new Error(ctl.signal.aborted ? 'Whisper не ответил за 25 секунд' : 'Нет связи с сервером распознавания (Groq)'); }
+  finally { clearTimeout(t); }
+  if (!r.ok) throw new Error(r.status === 401 ? 'Ключ Groq не подходит: проверьте его в Einstellungen' : r.status === 429 ? 'Лимит Groq на сейчас исчерпан: подождите минуту или уберите ключ Groq в Einstellungen'
+    : r.status === 413 ? 'Запись слишком длинная для распознавания' : 'Распознавание Whisper не сработало (' + r.status + ')');
+  return String((await r.json()).text || '').replace(HALLU, ' ').replace(/\s+/g, ' ').trim();
+}
+// Whisper: микрофон пишется целиком, конец ответа определяется по громкости (тишина после речи), запись уходит на сервер, текст приходит один раз.
+// Тишина здесь настоящая, а не «давно не было текста», поэтому ждать её можно меньше, чем в браузерном движке.
+function dictateWhisper({ onText, onEnd, onReady, onState, wait = 0, silence = 0, hint = '' }) {
+  stopAll();
+  const quiet = silence ? Math.max(2000, silence * 0.6) : 0, chunks = [];
+  let ended = false, stopping = false, stream = null, mr = null, ctx = null, tick = 0, spoke = false, peak = 0, t0 = 0;
+  const finish = (text, err) => {
+    if (ended) return;
+    ended = true; clearInterval(tick);
+    if (active === me) active = null;
+    try { ctx?.close(); } catch { /* уже закрыт */ }
+    for (const t of stream?.getTracks() || []) t.stop();
+    if (text) onText(text, []);
+    onEnd(err || null);
+  };
+  const me = { kind: 'dict', stop: () => {
+    if (ended || stopping) return;
+    stopping = true; clearInterval(tick);
+    if (mr && mr.state !== 'inactive') mr.stop(); else finish('', null); // микрофон ещё не включился — отправлять нечего
+  } };
+  active = me;
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(s => {
+    if (ended) { for (const t of s.getTracks()) t.stop(); return; }
+    stream = s;
+    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(m => MediaRecorder.isTypeSupported?.(m));
+    mr = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      for (const t of s.getTracks()) t.stop();
+      // речи не было (или почти не было слышно) — запрос не тратится
+      if (!chunks.length || !(spoke || (peak > 0.004 && Date.now() - t0 > 1200))) return finish('', null);
+      onState?.('send');
+      try { finish(await transcribe(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }), hint), null); } catch (err) { finish('', err); }
+    };
+    mr.start(); t0 = Date.now();
+    // громкость микрофона: по ней видно, что человек заговорил и что он замолчал
+    let level = null;
+    try {
+      ctx = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
+      const an = ctx.createAnalyser(), buf = new Float32Array(1024);
+      an.fftSize = 1024; ctx.createMediaStreamSource(s).connect(an); ctx.resume?.();
+      level = () => { an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; return Math.sqrt(sum / buf.length); };
+    } catch { level = null; }
+    onReady?.(); onState?.('rec');
+    let floor = 0.01, loud = 0, last = 0;
+    tick = setInterval(() => {
+      const now = Date.now();
+      if (now - t0 > MAX_REC) return me.stop();
+      if (!level || ctx.state !== 'running') { spoke = true; return; } // громкость недоступна: слушаем до кнопки «Готово»
+      const v = level();
+      peak = Math.max(peak, v);
+      floor = v < floor ? v : Math.min(floor * 1.01 + 1e-5, 0.05); // фоновый шум: быстро вниз, медленно вверх
+      if (v > Math.max(0.008, floor * 3.5)) { loud++; if (loud >= 2) { spoke = true; last = now; } } else loud = 0;
+      if (!spoke && wait && now - t0 > wait) return me.stop();
+      if (spoke && quiet && now - last > quiet) me.stop();
+    }, 60);
+  }).catch(err => finish('', micError(err)));
+}
+
+function dictateBrowser({ onText, onEnd, onReady, wait = 0, silence = 0 }) {
   stopAll();
   const android = /Android/i.test(navigator.userAgent);
   // segs — законченные куски: у каждого несколько вариантов распознавания (первый — основной); cur — куски идущего сеанса; interim — ещё не подтверждённые слова

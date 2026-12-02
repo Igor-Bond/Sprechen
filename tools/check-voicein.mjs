@@ -13,7 +13,23 @@ class FakeRec {
   }
   end() { this.live = false; this.onend?.(); }
 }
-Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Linux; Android 14' }, configurable: true });
+// Подставные микрофон, запись и громкость — для движка Whisper
+const W = { lvl: 0, tracksStopped: 0, reqs: [], reply: () => ({ ok: true, status: 200, json: async () => ({ text: '' }) }) };
+class FakeMR {
+  constructor(stream, o) { this.state = 'inactive'; this.mimeType = o?.mimeType || 'audio/webm'; }
+  static isTypeSupported(m) { return m.startsWith('audio/webm'); }
+  start() { this.state = 'recording'; }
+  stop() { this.state = 'inactive'; setTimeout(() => { this.ondataavailable?.({ data: new Blob(['x'.repeat(200)]) }); this.onstop?.(); }, 5); }
+}
+class FakeAC {
+  constructor() { this.state = 'running'; }
+  createAnalyser() { return { getFloatTimeDomainData: buf => buf.fill(W.lvl) }; }
+  createMediaStreamSource() { return { connect() {} }; }
+  resume() {} close() {}
+}
+globalThis.MediaRecorder = FakeMR; globalThis.AudioContext = FakeAC;
+globalThis.fetch = async (url, o) => { W.reqs.push({ url, o }); return W.reply(); };
+Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Linux; Android 14', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => W.tracksStopped++ }] }) } }, configurable: true });
 globalThis.SpeechRecognition = FakeRec;
 const V = await import('../js/voicein.js');
 const err = [], need = (c, m) => { if (!c) err.push(m); };
@@ -93,5 +109,51 @@ const err = [], need = (c, m) => { if (!c) err.push(m); };
   await sleep(1000); need(ready === 2, 'готовность без audiostart — по времени');
   V.stopAll(true);
 }
+// ---------- движок Whisper (Groq): запись целиком, конец по тишине в микрофоне, текст одним куском
+need(V.engineName() === 'browser', 'без ключа работает браузерный движок');
+V.setEngine({ key: 'gsk_test' });
+need(V.engineName() === 'whisper' && V.canDictate, 'с ключом включается Whisper');
+// 8. Заговорил → замолчал → запись ушла на сервер, титры-галлюцинации убраны, подсказка и ключ переданы
+{
+  let text = '', n = 0, states = [], ready = 0, e = 'x';
+  W.reply = () => ({ ok: true, status: 200, json: async () => ({ text: ' Guten Tag, ich heiße Anna. Untertitel der Amara.org-Community' }) });
+  W.lvl = 0.001;
+  V.dictate({ wait: 3000, silence: 500, hint: 'Rzeszów', onText: t => { text = t; }, onEnd: x => { n++; e = x; }, onReady: () => ready++, onState: s => states.push(s) });
+  await sleep(150); need(ready === 1 && V.busy() === 'dict', 'Whisper: микрофон включился');
+  W.lvl = 0.1; await sleep(400); W.lvl = 0.001;
+  await sleep(1500); need(n === 0, 'Whisper: короткая пауза запись не обрывает'); // тишина здесь не меньше 2 с
+  await sleep(1200);
+  need(n === 1 && e === null && text === 'Guten Tag, ich heiße Anna.', 'Whisper: текст после тишины: «' + text + '», концов ' + n);
+  need(states.join() === 'rec,send', 'Whisper: состояния rec → send: ' + states);
+  const q = W.reqs.at(-1);
+  need(q && /groq\.com/.test(q.url) && q.o.headers.Authorization === 'Bearer gsk_test' && q.o.body.get('prompt') === 'Rzeszów' && q.o.body.get('language') === 'de', 'Whisper: запрос с ключом, языком и подсказкой');
+  need(W.tracksStopped > 0 && V.busy() === '', 'Whisper: микрофон отпущен');
+}
+// 9. Тишина: первых слов не дождались — запрос не тратится
+{
+  let n = 0, text = 'x'; const before = W.reqs.length;
+  W.lvl = 0.001;
+  V.dictate({ wait: 400, silence: 500, onText: t => { text = t; }, onEnd: () => n++ });
+  await sleep(900);
+  need(n === 1 && text === 'x' && W.reqs.length === before, 'Whisper: без речи запрос не уходит');
+}
+// 10. Кнопка «Готово» во время речи и ошибка ключа
+{
+  let n = 0, e = null;
+  W.reply = () => ({ ok: false, status: 401, json: async () => ({}) });
+  W.lvl = 0.1;
+  V.dictate({ onText: () => {}, onEnd: x => { n++; e = x; } });
+  await sleep(300); V.stopAll(); await sleep(100);
+  need(n === 1 && /Ключ Groq/.test(e?.message || ''), 'Whisper: неверный ключ даёт понятную ошибку: ' + e?.message);
+}
+// 11. Остановили раньше, чем включился микрофон
+{
+  let n = 0; const before = W.reqs.length;
+  V.dictate({ onText: () => {}, onEnd: () => n++ });
+  V.stopAll(); await sleep(100);
+  need(n === 1 && W.reqs.length === before, 'Whisper: остановка до включения микрофона');
+}
+V.setEngine({ key: '' });
+need(V.engineName() === 'browser', 'без ключа снова браузерный движок');
 console.log(err.length ? err.map(e => '✗ ' + e).join('\n') : 'Диктовка: все проверки прошли');
 process.exit(err.length ? 1 : 0);

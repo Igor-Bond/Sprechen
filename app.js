@@ -100,7 +100,7 @@ async function install() {
   installRedraw();
 }
 let recTick = 0, exTick = 0, spAi = null, tkAi = null, sxPlaying = false;
-const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
+const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ groq: S.groq || '', key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
 const trEnv = () => ({ canDictate: V.canDictate, st: trSt() });
 const trSt = () => X.T.st('sp00');
 function trSave() { const st = trSt(); delete st.dr; X.T.save('sp00'); } // st.dr — счёт прежнего тренажёра, он больше не нужен
@@ -156,9 +156,18 @@ function trCard(mode = 'none') {
   if (step === 'rep') trSpeak([['f1', p.de]]); else if (step === 'talk') trSpeak([['m1', p.q]]);
 }
 // Пока распознавание не включилось, сказанное пропадает — поэтому экран честно пишет «включаю микрофон», а потом «слушаю»
-const MIC_WAIT = 'включаю микрофон…', MIC_ON = 'слушаю — говорите';
+const MIC_WAIT = 'включаю микрофон…', MIC_SEND = 'распознаю…';
+const micOnText = () => (V.engineName() === 'whisper' ? 'записываю — говорите (текст появится после ответа)' : 'слушаю — говорите');
+const micState = s => { const o = sxBody.querySelector('.tr-live'); if (o && s === 'send') o.textContent = MIC_SEND; };
+// Имена и названия для распознавания: город и профессия из «Моих данных» и слова с заглавной буквы из своего текста
+function micHint() {
+  const st = trSt(), names = [st.me?.stadt, st.me?.beruf];
+  for (const s of TR.sentences(st.own?.text)) names.push(...s.split(/\s+/).slice(1).map(w => w.replace(/[^\p{L}-]/gu, '')).filter(w => /^\p{Lu}\p{Ll}{2,}/u.test(w)));
+  return [...new Set(names.filter(Boolean))].join(', ').slice(0, 300);
+}
+const mic = () => ({ onReady: micOn, onState: micState, hint: micHint() });
 const micWait = () => { const o = sxBody.querySelector('.tr-live'); if (o && (!o.textContent || o.textContent === '…')) o.textContent = MIC_WAIT; };
-const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = MIC_ON; try { navigator.vibrate?.(40); } catch { /* вибрации нет */ } }; // короткая вибрация: можно говорить
+const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = micOnText(); try { navigator.vibrate?.(40); } catch { /* вибрации нет */ } }; // короткая вибрация: можно говорить
 // Микрофон слушает, пока не нажали «Готово», не наступила тишина после слов или фраза не совпала с одной из принятых
 function trListen() {
   const p = X.cur.p, prev = X.ui.phase === 'res' ? X.ui.res : null; // prev — это повтор после ошибки: в счёт он не идёт
@@ -167,7 +176,7 @@ function trListen() {
   X.ui = { phase: 'listen', live: '', prev };
   sxDraw(true); micWait();
   V.dictate({
-    wait: 15000, silence: 5000, onReady: micOn,
+    wait: 15000, silence: 5000, ...mic(),
     onText: (t, a) => {
       heard = t; alts = a;
       const out = sxBody.querySelector('.tr-live'); if (out && t) out.textContent = t;
@@ -198,7 +207,7 @@ function rcListen() {
   X.ui = { rc: true, phase: 'listen' };
   sxDraw(); micWait();
   V.dictate({
-    wait: 20000, silence: 8000, onReady: micOn, // рассказ длинный, в нём бывают паузы на вспомнить
+    wait: 20000, silence: 8000, ...mic(), // рассказ длинный, в нём бывают паузы на вспомнить
     onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (X.scr !== 'recite' || X.ui.phase !== 'listen') return;
@@ -328,6 +337,7 @@ function spClick(el) {
     el.textContent = '■ Закончить'; el.classList.add('on');
     sxShow(ta);
     V.dictate({
+      hint: micHint(), onState: s => { if (s === 'send' && el.isConnected) el.textContent = 'Распознаю…'; },
       onText: t => { ta.value = (base ? base + ' ' : '') + t; ta.scrollTop = ta.scrollHeight; },
       onEnd: err => {
         if (el.isConnected) { el.textContent = '● Продиктовать'; el.classList.remove('on'); }
@@ -381,16 +391,28 @@ function exAsk(fresh = true) {
     if (hint) hint.textContent = `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`;
     if (!V.canDictate) return;
     micWait();
+    const part = SPR.examSteps(SPR.setOf(X.set))[ex.i][0];
+    let got = false, late = '', done;
+    ex.pending.push(new Promise(r => { done = r; }));
     V.dictate({
-      onReady: micOn,
-      onText: t => { if (X.ex !== ex || ex.tok !== tok) return; ex.heard = t; const out = sxBody.querySelector('.tr-live'); if (out) out.textContent = `${ex.buf} ${t}`.trim() || MIC_ON; },
-      onEnd: err => { if (err && X?.ex === ex && ex.tok === tok) toast(err.message, 7000); },
+      ...mic(),
+      onText: t => {
+        if (X.ex !== ex) return;
+        if (ex.tok !== tok) { if (!got) late = t; return; } // Whisper: текст пришёл, когда вопрос уже сменился
+        got = true; ex.heard = t;
+        const out = sxBody.querySelector('.tr-live'); if (out) out.textContent = `${ex.buf} ${t}`.trim() || micOnText();
+      },
+      onEnd: err => {
+        if (late && X.ex === ex) ex.txt[part] = `${ex.txt[part]} ${late}`.trim();
+        done();
+        if (err && X?.ex === ex) toast(err.message, 7000);
+      },
     });
   };
   if (Sp.status() === 'none' || Sp.status() === 'off') listen(); else Sp.speak([['f1', say]], { rate: S.rate || 1 }).then(listen);
 }
 function exStart(setId) {
-  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' } };
+  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [] };
   sxGo('exam', { set: setId });
   const ex = X.ex;
   exClock(ex);
@@ -419,7 +441,17 @@ function exClock(ex) {
   exTick = setInterval(() => { ex.sec = Math.round((Date.now() - ex.t0) / 1000); if (X.ex === ex && (X.scr === 'exam' || X.scr === 'talk')) $('#sx-pos').textContent = clock(ex.sec); }, 1000);
 }
 // Конец прогона: тексты ответов ложатся в задания набора (старый разбор к новому тексту не относится)
-function exFinish() {
+async function exFinish() {
+  const ex0 = X.ex;
+  if (!ex0 || ex0.fin) return;
+  ex0.fin = true;
+  V.stopAll(true);
+  // Whisper отдаёт текст не сразу: итог ждёт ответы, которые ещё распознаются (не дольше полуминуты)
+  if (V.engineName() === 'whisper' && ex0.pending.length) {
+    toast('Распознаю последние ответы…', 5000);
+    await Promise.race([Promise.all(ex0.pending), new Promise(r => setTimeout(r, 30000))]);
+    if (X.ex !== ex0) return;
+  }
   const ex = X.ex, st = X.T.st(X.set), tk = X.scr === 'talk' ? X.tk : null;
   ex.tok++; ex.sec = Math.round((Date.now() - ex.t0) / 1000);
   if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) st.dlg = tk.log.slice(0, 60); X.tk = null; }
@@ -443,7 +475,7 @@ function tkListen() {
   Object.assign(tk, { phase: 'listen', live: '', err: false });
   tkDraw(); micWait();
   V.dictate({
-    wait: 20000, silence: 5000, onReady: micOn,
+    wait: 20000, silence: 5000, ...mic(),
     onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (!tkLive(tk) || tk.tok !== tok) return;
@@ -489,6 +521,20 @@ function tkSave(tk) {
 }
 const tkEnd = () => (X.tk?.exam ? exFinish() : history.back()); // в прогоне — к итогу; иначе назад, на экран задания Teil 3 (разговор сохранится по дороге)
 
+// Проверка распознавания в настройках: сказать фразу и увидеть, что услышал выбранный движок
+function sttTest() {
+  const out = sxBody.querySelector('.stt-out'), put = t => { if (out.isConnected) out.textContent = t; };
+  if (V.busy() === 'dict') return V.stopAll();
+  if (!V.canDictate) return toast('Распознавание речи в этом браузере недоступно: нужен ключ Groq или Chrome', 6000);
+  let heard = '';
+  Sp.stop(); put(MIC_WAIT);
+  V.dictate({
+    wait: 8000, silence: 2500, hint: micHint(),
+    onReady: () => put('слушаю — скажите что-нибудь по-немецки'), onState: s => { if (s === 'send') put(MIC_SEND); },
+    onText: t => { heard = t; if (t) put(t); },
+    onEnd: err => { if (err) { put(''); toast(err.message, 8000); } else if (!heard) put('ничего не распознано'); },
+  });
+}
 function sxClick(el) {
   const act = el.dataset.sx;
   if (act === 'talk') return tkStart();
@@ -497,6 +543,7 @@ function sxClick(el) {
   if (act === 'tkfirst' || act === 'tkretry') return tkReply();
   if (act === 'tkend') return tkEnd();
   if (act === 'install') return install();
+  if (act === 'sttest') return sttTest();
   if (act === 'go') sxGo(el.dataset.scr);
   else if (act === 'hub') history.back();
   else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part }, X.scr === 'task' ? 'replace' : 'push');
@@ -526,6 +573,7 @@ sxBody.addEventListener('input', debounce(e => {
   const el = e.target.closest?.('[data-set]');
   if (!el) return;
   saveSettings({ [el.dataset.set]: el.value.trim() });
+  if (el.dataset.set === 'groq') V.setEngine({ key: S.groq });
   if (el.dataset.set === 'theme') applyTheme();
 }, 400));
 
@@ -554,7 +602,7 @@ async function migrate() {
 }
 async function load() {
   S = { ...S, ...((await DB.get('settings')) || {}), ...setPending };
-  applyTheme();
+  applyTheme(); V.setEngine({ key: S.groq });
   if (!dirty.size) LES = (await DB.get('state')) || {};
   TR.setOwn(LES.sp00?.own);
 }
