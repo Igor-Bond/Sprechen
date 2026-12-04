@@ -126,7 +126,7 @@ need(V.engineName() === 'whisper' && V.canDictate, 'с ключом включа
   need(n === 1 && e === null && text === 'Guten Tag, ich heiße Anna.', 'Whisper: текст после тишины: «' + text + '», концов ' + n);
   need(states.join() === 'rec,send', 'Whisper: состояния rec → send: ' + states);
   const q = W.reqs.at(-1);
-  need(q && /groq\.com/.test(q.url) && q.o.headers.Authorization === 'Bearer gsk_test' && q.o.body.get('prompt') === 'Rzeszów' && q.o.body.get('language') === 'de', 'Whisper: запрос с ключом, языком и подсказкой');
+  need(q && /groq\.com/.test(q.url) && q.o.headers.Authorization === 'Bearer gsk_test' && /^Ein Deutschlerner.*Rzeszów$/.test(q.o.body.get('prompt')) && q.o.body.get('model') === 'whisper-large-v3' && q.o.body.get('language') === 'de', 'Whisper: запрос с ключом, языком и подсказкой');
   need(W.tracksStopped > 0 && V.busy() === '', 'Whisper: микрофон отпущен');
 }
 // 9. Тишина: первых слов не дождались — запрос не тратится
@@ -152,6 +152,19 @@ need(V.engineName() === 'whisper' && V.canDictate, 'с ключом включа
   V.dictate({ onText: () => {}, onEnd: () => n++ });
   V.stopAll(); await sleep(100);
   need(n === 1 && W.reqs.length === before, 'Whisper: остановка до включения микрофона');
+}
+// 12. Неуверенные куски и чужой язык отбрасываются
+{
+  let text = 'x', n = 0;
+  W.reply = () => ({ ok: true, status: 200, json: async () => ({ text: 'ich gehe nach Hause thank you', segments: [{ text: ' ich gehe nach Hause', no_speech_prob: 0.01, avg_logprob: -0.3 }, { text: ' thank you', no_speech_prob: 0.9, avg_logprob: -0.4 }] }) });
+  W.lvl = 0.1;
+  V.dictate({ onText: t => { text = t; }, onEnd: () => n++ });
+  await sleep(300); V.stopAll(); await sleep(100);
+  need(n === 1 && text === 'ich gehe nach Hause', 'Whisper: неуверенный кусок отброшен: ' + text);
+  text = 'x'; W.reply = () => ({ ok: true, status: 200, json: async () => ({ text: 'Я иду домой' }) });
+  V.dictate({ onText: t => { text = t; }, onEnd: () => n++ });
+  await sleep(300); V.stopAll(); await sleep(100);
+  need(n === 2 && text === 'x', 'Whisper: текст кириллицей не принимается: ' + text);
 }
 V.setEngine({ key: '' });
 need(V.engineName() === 'browser', 'без ключа снова браузерный движок');

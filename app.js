@@ -165,7 +165,8 @@ function micHint() {
   for (const s of TR.sentences(st.own?.text)) names.push(...s.split(/\s+/).slice(1).map(w => w.replace(/[^\p{L}-]/gu, '')).filter(w => /^\p{Lu}\p{Ll}{2,}/u.test(w)));
   return [...new Set(names.filter(Boolean))].join(', ').slice(0, 300);
 }
-const mic = () => ({ onReady: micOn, onState: micState, hint: micHint() });
+// expect — что человек, скорее всего, скажет (фраза карточки, свой текст): Whisper держится ближе к этим словам
+const mic = (expect = '') => ({ onReady: micOn, onState: micState, hint: [micHint(), expect].filter(Boolean).join('. ') });
 const micWait = () => { const o = sxBody.querySelector('.tr-live'); if (o && (!o.textContent || o.textContent === '…')) o.textContent = MIC_WAIT; };
 const micOn = () => { const o = sxBody.querySelector('.tr-live'); if (o && o.textContent === MIC_WAIT) o.textContent = micOnText(); try { navigator.vibrate?.(40); } catch { /* вибрации нет */ } }; // короткая вибрация: можно говорить
 // Микрофон слушает, пока не нажали «Готово», не наступила тишина после слов или фраза не совпала с одной из принятых
@@ -176,7 +177,7 @@ function trListen() {
   X.ui = { phase: 'listen', live: '', prev };
   sxDraw(true); micWait();
   V.dictate({
-    wait: 15000, silence: 5000, ...mic(),
+    wait: 15000, silence: 5000, ...mic(p.de),
     onText: (t, a) => {
       heard = t; alts = a;
       const out = sxBody.querySelector('.tr-live'); if (out && t) out.textContent = t;
@@ -207,7 +208,7 @@ function rcListen() {
   X.ui = { rc: true, phase: 'listen' };
   sxDraw(); micWait();
   V.dictate({
-    wait: 20000, silence: 8000, ...mic(), // рассказ длинный, в нём бывают паузы на вспомнить
+    wait: 20000, silence: 8000, ...mic(text.slice(0, 600)), // рассказ длинный, в нём бывают паузы на вспомнить
     onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (X.scr !== 'recite' || X.ui.phase !== 'listen') return;

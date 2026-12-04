@@ -51,8 +51,11 @@ const HALLU = /(Untertitel(ung)?\s+(der|von|im Auftrag)\b.*$|Vielen Dank fürs Z
 async function transcribe(blob, hint) {
   const fd = new FormData(), type = blob.type || 'audio/webm';
   fd.append('file', blob, 'speech.' + (type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'));
-  fd.append('model', 'whisper-large-v3-turbo'); fd.append('language', 'de'); fd.append('temperature', '0'); fd.append('response_format', 'json');
-  if (hint) fd.append('prompt', String(hint).slice(0, 300));
+  // Полная модель large-v3 (не turbo): она заметно лучше понимает немецкий с акцентом. Язык задан жёстко, а подсказка начинается
+  // с немецкой фразы — без этого на невнятной записи Whisper сбивается на английский или русский.
+  // Подсказка режется с начала: Whisper учитывает только её конец, а там стоит самое важное — ожидаемая фраза.
+  fd.append('model', 'whisper-large-v3'); fd.append('language', 'de'); fd.append('temperature', '0'); fd.append('response_format', 'verbose_json');
+  fd.append('prompt', ('Ein Deutschlerner spricht langsam Deutsch. ' + String(hint || '')).trim().slice(-700));
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
   let r;
   try { r = await fetch(WHISPER_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + engine.key }, body: fd, signal: ctl.signal }); }
@@ -60,7 +63,11 @@ async function transcribe(blob, hint) {
   finally { clearTimeout(t); }
   if (!r.ok) throw new Error(r.status === 401 ? 'Ключ Groq не подходит: проверьте его в Einstellungen' : r.status === 429 ? 'Лимит Groq на сейчас исчерпан: подождите минуту или уберите ключ Groq в Einstellungen'
     : r.status === 413 ? 'Запись слишком длинная для распознавания' : 'Распознавание Whisper не сработало (' + r.status + ')');
-  return String((await r.json()).text || '').replace(HALLU, ' ').replace(/\s+/g, ' ').trim();
+  const j = await r.json();
+  // Куски, в которых модель сама не уверена, что это речь, выбрасываются: это шум, вдох или чужой голос вдалеке
+  const segs = Array.isArray(j.segments) ? j.segments.filter(s => !(s.no_speech_prob > 0.6) && !(s.avg_logprob < -1.2)) : null;
+  const text = String(segs ? segs.map(s => s.text).join(' ') : j.text || '').replace(HALLU, ' ').replace(/\s+/g, ' ').trim();
+  return /[а-яёіїєґ]/i.test(text) ? '' : text; // кириллица в немецком ответе — модель ушла не в тот язык: лучше «не распознано», чем чужой текст
 }
 // Whisper: микрофон пишется целиком, конец ответа определяется по громкости (тишина после речи), запись уходит на сервер, текст приходит один раз.
 // Тишина здесь настоящая, а не «давно не было текста», поэтому ждать её можно меньше, чем в браузерном движке.
