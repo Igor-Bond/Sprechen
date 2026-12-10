@@ -52,8 +52,9 @@ const G = { key: '', ranked: null, good: '', quick: '', busy: new Map(), think: 
 // У разных поколений Gemini настройка называется по-разному, поэтому пробуем по очереди; не принята (400) — следующая, последняя — без настройки.
 const THINK = [{ thinkingConfig: { thinkingLevel: 'minimal' } }, { thinkingConfig: { thinkingLevel: 'low' } }, { thinkingConfig: { thinkingBudget: 0 } }, null];
 // Сеть и перегруженная модель могут не ответить вовсе: без предела ожидания разговор с партнёром зависал на «думает…».
-// HEAD — сколько ждать начала ответа (дальше пробуется следующая модель), STALL — сколько ждать очередной кусок уже идущего ответа.
-const HEAD = 12000, STALL = 20000;
+// HEAD — сколько ждать начала ответа (дальше пробуется следующая модель), STALL — сколько ждать очередной кусок уже идущего ответа,
+// HEDGE — через сколько, не дождавшись лучшей модели, параллельно спросить быструю.
+const HEAD = 12000, STALL = 20000, HEDGE = 3500;
 function linked(signal) {
   const c = new AbortController();
   if (signal?.aborted) c.abort(); else signal?.addEventListener('abort', () => c.abort(), { once: true });
@@ -125,41 +126,76 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
   let queue = [...new Set(quick ? [G.quick, ...all.filter(m => /lite/i.test(m)), model, G.good, ...all] : [model, G.good, ...all])].filter(m => m && m !== 'auto');
   const free = queue.filter(m => !(G.busy.get(m) > now));
   queue = (free.length ? free : queue).slice(0, 6);
-  let r, last = 0, msg = '', live = null;
-  for (const m of queue) {
+  let last = 0, msg = '', fatal = false;
+  // Одна модель: перебор настроек «обдумывания», предел ожидания. Возвращает { r, ctl, m } или null (тогда last и msg говорят почему).
+  const attempt = async (m, outer) => {
     for (let vi = fast ? G.think.get(m) ?? 0 : THINK.length - 1; ; vi++) {
       const body = JSON.stringify(THINK[vi] ? { ...base, generationConfig: THINK[vi] } : base);
-      const ctl = linked(signal);
-      let slow = false;
+      const ctl = linked(outer);
+      let slow = false, r;
       const t = setTimeout(() => { slow = true; ctl.abort(); }, fast ? HEAD : HEAD * 2);
       try {
         r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`, {
           method: 'POST', signal: ctl.signal, body,
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         });
-      } catch (err) {
-        if (signal?.aborted) throw err;
+      } catch {
+        if (outer.aborted) return null;
         if (!slow) throw new Error('Не удалось связаться с Google. Проверьте интернет.');
-        r = { ok: false }; last = 503; msg = ''; break; // модель молчит — считаем её занятой и идём к следующей
+        last = 503; msg = ''; G.busy.set(m, Date.now() + 120000); return null; // модель молчит — считаем её занятой
       } finally { clearTimeout(t); }
-      if (r.ok) { live = ctl; if (fast) G.think.set(m, vi); break; }
-      last = r.status;
-      msg = (await r.json().catch(() => null))?.error?.message || '';
-      if (!(last === 400 && THINK[vi] && !/API key/i.test(msg))) break; // настройку не приняли — пробуем следующую
+      if (r.ok) { if (fast) G.think.set(m, vi); return { r, ctl, m }; }
+      const status = r.status, text = (await r.json().catch(() => null))?.error?.message || '';
+      if (status === 400 && THINK[vi] && !/API key/i.test(text)) continue; // настройку не приняли — пробуем следующую
+      if (fast && status !== 400) G.think.set(m, vi);
+      last = status; msg = text;
+      if (![404, 429, 500, 503].includes(status)) { fatal = true; return null; }
+      G.busy.set(m, Date.now() + 120000);
+      if (G.good === m) G.good = '';
+      if (G.quick === m) G.quick = '';
+      return null;
     }
-    if (r.ok) { if (quick) G.quick = m; else G.good = m; break; }
-    if (![404, 429, 500, 503].includes(last)) break;
-    G.busy.set(m, Date.now() + 120000);
-    if (G.good === m) G.good = '';
-    if (G.quick === m) G.quick = '';
+  };
+  const chain = async (list, ctl) => {
+    for (const m of list) {
+      if (fatal || ctl.signal.aborted) return null;
+      const x = await attempt(m, ctl.signal);
+      if (x) return { ...x, own: ctl };
+    }
+    return null;
+  };
+  // Большие бесплатные модели часто перегружены и отвечают отказом лишь через 10–12 секунд. Поэтому для быстрых запросов:
+  // если лучшая модель не начала отвечать за HEDGE, параллельно спрашивается lite-модель, и берётся тот ответ, что пришёл первым.
+  const lite = fast && !quick ? queue.find(m => /lite/i.test(m)) : '';
+  const main = lite ? queue.filter(m => m !== lite) : queue;
+  const cA = linked(signal), cB = linked(signal);
+  let win;
+  if (!lite || !main.length) win = await chain(queue, cA);
+  else {
+    let started = false, resB;
+    const pA = chain(main, cA), pB = new Promise(res => { resB = res; });
+    const startB = () => { if (!started) { started = true; resB(chain([lite], cB)); } };
+    const timer = setTimeout(startB, HEDGE);
+    try {
+      win = await new Promise((res, rej) => {
+        let left = 2;
+        const done = x => { if (x) res(x); else if (!--left) res(null); };
+        pA.then(x => { if (!x) startB(); done(x); }, rej);
+        pB.then(done, () => done(null));
+      });
+    } finally { clearTimeout(timer); started = true; }
+    if (win) (win.own === cA ? cB : cA).abort();
   }
-  if (!r.ok) {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (!win) {
     if (last === 400 && /API key/i.test(msg) || last === 401 || last === 403) throw new Error('Ключ Google не принят. Проверьте его в настройках.');
     if (last === 429) throw new Error('Исчерпан лимит запросов Gemini на всех моделях. Попробуйте позже.');
     if (last === 404) throw new Error('Модели Gemini недоступны для вашего ключа.');
     if (last === 503 || last === 500) throw new Error('Все модели Gemini сейчас перегружены. Попробуйте через минуту.');
     throw new Error(`Ошибка Gemini (${last}): ${msg}`);
   }
+  const r = win.r, live = win.ctl;
+  if (quick) G.quick = win.m; else if (win.own === cA) G.good = win.m;
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '', out = '', blocked = '';
   for (;;) {

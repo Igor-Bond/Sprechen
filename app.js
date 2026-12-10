@@ -432,6 +432,7 @@ function exNext() {
 // Третья часть прогона с партнёром-ИИ: экзаменатор объявляет задание, дальше идёт тот же разговор, что и в задании Teil 3
 function exTalk() {
   const ex = X.ex, set = SPR.setOf(X.set), tk = { log: [], phase: 'speak', tok: 0, live: '', exam: true };
+  ex.tok++; // Whisper: текст последнего ответа Teil 2 приходит уже после перехода — так он попадёт в ответ, а не потеряется
   sxGo('talk', { tk, part: 't3' }, 'none');
   exClock(ex);
   const go = () => { if (tkLive(tk) && tk.tok === 0) tkListen(); };
