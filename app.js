@@ -100,7 +100,7 @@ async function install() {
   installRedraw();
 }
 let recTick = 0, exTick = 0, spAi = null, tkAi = null, sxPlaying = false;
-const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ groq: S.groq || '', key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
+const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, ptype: () => trSt().pt || 'norm', blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ groq: S.groq || '', key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
 const trEnv = () => ({ canDictate: V.canDictate, st: trSt() });
 const trSt = () => X.T.st('sp00');
 function trSave() { const st = trSt(); delete st.dr; X.T.save('sp00'); } // st.dr — счёт прежнего тренажёра, он больше не нужен
@@ -111,10 +111,11 @@ function sxDraw(keep = false) {
   if (X.scr === 'recite') { if (!st.own?.on || !TR.sentences(st.own.text).length) X.scr = 'me'; else if (!X.ui?.rc) X.ui = { rc: true, phase: 'idle' }; }
   if (X.scr === 'talk' && !X.tk) X.scr = 'task';
   if (X.scr === 'bild' && (!X.bd || !set)) X.scr = 'bsel';
+  if (X.scr === 'react' && !X.rx) X.scr = 'hub';
   if ((X.scr === 'task' || X.scr === 'exam' || X.scr === 'exdone') && !set || X.scr === 'exam' && !X.ex) X.scr = 'hub';
   const v = ({
     hub: () => SPR.hubView(c), ref: () => SPR.refView(), sets: () => SPR.setsView(c), task: () => SPR.taskView(set, X.part, c), voice: () => SPR.voiceView(c),
-    bsel: () => SPR.bselView(c), bild: () => SPR.bildView(set, X.bd, c),
+    bsel: () => SPR.bselView(c), bild: () => SPR.bildView(set, X.bd, c), react: () => SPR.reactView(X.rx, c),
     talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView(c), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
     home: () => ({ title: 'Phrasentrainer', ...TR.homeView(st, day, trEnv()) }), card: () => ({ title: 'Phrasentrainer', ...TR.cardView(X.cur, X.ui, X.sess, trEnv()) }),
     done: () => ({ title: 'Phrasentrainer', ...TR.doneView(X.sess, st, day) }), me: () => ({ title: 'Meine Daten', ...TR.meView(st.me, st.own) }), recite: () => ({ title: 'Mein Text', ...TR.reciteView(st.own, X.ui, trEnv()) }),
@@ -131,6 +132,7 @@ function sxDraw(keep = false) {
 function sxLeave() {
   V.stopAll(); Sp.stop(); sxPlaying = false;
   clearInterval(recTick); clearInterval(exTick);
+  if (X?.rx) X.rx.tok++;
   if (X?.tk) { X.tk.tok++; tkAi?.abort(); if (X.scr === 'talk') { tkSave(X.tk); X.tk = null; } }
 }
 // mode: push — новый экран в истории, replace — вместо текущего, none — тот же экран (следующая карточка)
@@ -138,7 +140,7 @@ function sxGo(scr, p = {}, mode = 'push') {
   sxLeave();
   Object.assign(X, p, { scr });
   // карточку и прогон из истории не восстановить: «вперёд» вернёт на их список
-  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'bild' ? 'bsel' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part } };
+  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'bild' ? 'bsel' : scr === 'react' ? 'hub' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part } };
   if (mode === 'push') history.pushState(state, ''); else if (mode === 'replace') history.replaceState(state, '');
   sxDraw();
   if (scr === 'voice' && Sp.status() !== 'ok') Sp.ready().then(() => { if (X.scr === 'voice') sxDraw(true); });
@@ -361,7 +363,7 @@ async function spAnalyse(vid, part, box) {
   sxShow(out);
   try {
     const res = await explain({
-      key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg), signal: ctl.signal, fast: true,
+      key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg, st.dlgT), signal: ctl.signal, fast: true,
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); },
     });
     (st.ai ||= {})[part] = res; (st.txt ||= {})[part] = text; T.save(vid);
@@ -373,7 +375,7 @@ async function spAnalyse(vid, part, box) {
   }
 }
 // текст шага в «Bild beschreiben» можно поправить или напечатать руками
-sxBody.addEventListener('input', e => { const ta = e.target.closest?.('.bd-text'); if (ta && X?.scr === 'bild' && X.bd) X.bd.txt[X.bd.i] = ta.value.trim(); });
+sxBody.addEventListener('input', e => { const ta = e.target.closest?.('.bd-text'); if (ta && X?.scr === 'bild' && X.bd) X.bd.txt[X.bd.i] = ta.value.trim(); else if (ta && X?.scr === 'react' && X.rx) X.rx.txt[X.rx.i] = ta.value.trim(); });
 // напечатанный ответ сохраняется сам
 sxBody.addEventListener('input', debounce(e => {
   const ta = e.target.closest?.('.sp-text');
@@ -435,7 +437,7 @@ function exNext() {
 }
 // Третья часть прогона с партнёром-ИИ: экзаменатор объявляет задание, дальше идёт тот же разговор, что и в задании Teil 3
 function exTalk() {
-  const ex = X.ex, set = SPR.setOf(X.set), tk = { log: [], phase: 'speak', tok: 0, live: '', exam: true };
+  const ex = X.ex, set = SPR.setOf(X.set), tk = { log: [], phase: 'speak', tok: 0, live: '', exam: true, type: 'norm', pts: [] };
   ex.tok++; // Whisper: текст последнего ответа Teil 2 приходит уже после перехода — так он попадёт в ответ, а не потеряется
   sxGo('talk', { tk, part: 't3' }, 'none');
   exClock(ex);
@@ -460,7 +462,7 @@ async function exFinish() {
   }
   const ex = X.ex, st = X.T.st(X.set), tk = X.scr === 'talk' ? X.tk : null;
   ex.tok++; ex.sec = Math.round((Date.now() - ex.t0) / 1000);
-  if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) st.dlg = tk.log.slice(0, 60); X.tk = null; }
+  if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) { st.dlg = tk.log.slice(0, 60); st.dlgT = 'norm'; } X.tk = null; }
   for (const p of SPR.ORDER) if (ex.txt[p]) { (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
   st.exam = { at: Date.now(), sec: ex.sec }; X.T.save(X.set);
   X.ex = null;
@@ -472,7 +474,7 @@ const tkLive = tk => X.tk === tk && X.scr === 'talk';
 function tkDraw() { sxDraw(true); sxBody.scrollTop = sxBody.scrollHeight; }
 function tkStart() {
   if (!S.key) return toast('Партнёру нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ»', 6000);
-  sxGo('talk', { tk: { log: [], phase: 'idle', tok: 0, live: '' }, part: 't3' });
+  sxGo('talk', { tk: { log: [], phase: 'idle', tok: 0, live: '', type: trSt().pt || 'norm', pts: [] }, part: 't3' });
 }
 function tkListen() {
   const tk = X.tk, tok = ++tk.tok;
@@ -502,7 +504,7 @@ async function tkReply() {
   // партнёр не должен молчать бесконечно: через 30 секунд запрос снимается и появляется кнопка «Ответ партнёра ещё раз»
   const limit = setTimeout(() => { late = true; ctl.abort(); }, 30000);
   try {
-    text = await explain({ key: S.key, model: S.model, sys: SPR.PARTNER_SYSTEM(set), user: SPR.partnerPrompt(set, tk.log), fast: true, quick: true, onText: () => {}, signal: ctl.signal });
+    text = await explain({ key: S.key, model: S.model, sys: SPR.PARTNER_SYSTEM(set, tk.type), user: SPR.partnerPrompt(set, tk.log), fast: true, quick: true, onText: () => {}, signal: ctl.signal });
   } catch (err) {
     if (!tkLive(tk) || tk.tok !== tok) return;
     toast(late ? 'Партнёр не ответил за 30 секунд. Нажмите «Ответ партнёра ещё раз».' : err.message, 7000);
@@ -511,7 +513,9 @@ async function tkReply() {
   } finally { clearTimeout(limit); }
   if (!tkLive(tk) || tk.tok !== tok) return;
   const end = /\[ENDE\]/i.test(text);
-  text = text.replace(/\[ENDE\]/gi, '').replace(/[*_#`«»"]/g, '').replace(/\s+/g, ' ').trim();
+  const pm = text.match(/\[\s*P\s*:([\d,\s]*)\]?/i); // отметки обсуждённых пунктов: что отмечено, то не снимается
+  if (pm) tk.pts = [...new Set([...(tk.pts || []), ...pm[1].split(',').map(Number).filter(n => n >= 1 && n <= set.t3.points.length)])];
+  text = text.replace(/\[\s*P\s*:[^\]]*\]?/gi, '').replace(/\[ENDE\]/gi, '').replace(/[*_#`«»"]/g, '').replace(/\s+/g, ' ').trim();
   if (text) tk.log.push({ who: 'p', t: text });
   tk.phase = 'speak';
   tkDraw();
@@ -523,7 +527,7 @@ async function tkReply() {
 function tkSave(tk) {
   if (!tk.log.some(l => l.who === 'u')) return;
   const st = X.T.st(X.set);
-  (st.txt ||= {}).t3 = SPR.userLines(tk.log); st.dlg = tk.log.slice(0, 60);
+  (st.txt ||= {}).t3 = SPR.userLines(tk.log); st.dlg = tk.log.slice(0, 60); st.dlgT = tk.type || 'norm';
   if (st.ai) delete st.ai.t3;
   X.T.save(X.set);
 }
@@ -578,6 +582,72 @@ async function bdAnalyse() {
     toast(err.message, 7000);
   }
 }
+// --- Reagieren: реплика партнёра голосом → сразу микрофон → время до первых слов, фразы и пример (разметка — SPR.reactView)
+const rxLive = (rx, tok) => X.rx === rx && X.scr === 'react' && rx.tok === tok;
+function rxStart() {
+  sxGo('react', { rx: { list: SPR.rxPick(), i: 0, phase: 'speak', txt: [], ms: [], hint: false, ai: '', tok: 0 } }, X.scr === 'react' ? 'replace' : 'push');
+  rxAsk();
+}
+function rxAsk() {
+  const rx = X.rx, tok = ++rx.tok, L = SPR.rxLine(rx.list[rx.i]);
+  V.stopAll(true); Sp.stop();
+  Object.assign(rx, { phase: 'speak', hint: false });
+  sxDraw();
+  const go = () => { if (!rxLive(rx, tok)) return; if (V.canDictate) rxListen(); else { rx.phase = 'done'; sxDraw(true); } };
+  if (Sp.status() === 'none' || Sp.status() === 'off') go(); else Sp.speak([[L.v, L.de]], { rate: S.rate || 1 }).then(go);
+}
+function rxListen() {
+  const rx = X.rx, tok = ++rx.tok, i = rx.i;
+  let heard = '', t0 = 0;
+  const voiced = () => { if (!t0 || rx.ms[i]) return; rx.ms[i] = Date.now() - t0; if (rxLive(rx, tok)) sxBody.querySelector('.rx-bar')?.classList.add('ok'); };
+  Sp.stop();
+  rx.phase = 'listen'; rx.txt[i] = ''; rx.ms[i] = 0;
+  sxDraw(true); micWait();
+  V.dictate({
+    wait: 8000, silence: 3000, ...mic(),
+    onReady: () => { micOn(); t0 = Date.now(); if (rxLive(rx, tok)) sxBody.querySelector('.rx-bar')?.classList.add('run'); }, // отсчёт идёт с момента, когда микрофон действительно слушает
+    onVoice: voiced,
+    onText: t => { heard = t; if (!t) return; voiced(); const o = sxBody.querySelector('.tr-live'); if (o && rxLive(rx, tok)) o.textContent = t; },
+    onEnd: err => {
+      if (X.rx !== rx) return;
+      if (err && X.scr === 'react') toast(err.message, 7000);
+      if (heard.trim()) rx.txt[i] = heard.trim(); // Whisper отдаёт текст не сразу: ответ всё равно ложится в свою реплику
+      if (rx.i === i && rx.tok === tok) rx.phase = 'done';
+      if (X.scr === 'react' && (rx.i === i && rx.tok === tok || rx.i >= rx.list.length)) sxDraw(true);
+    },
+  });
+}
+function rxNext() {
+  const rx = X.rx;
+  V.stopAll(true); Sp.stop();
+  rx.i++;
+  if (rx.i < rx.list.length) return rxAsk();
+  rx.tok++;
+  const st = trSt(), ms = rx.ms.filter(Boolean);
+  st.rx = { n: (st.rx?.n || 0) + 1, at: Date.now(), ms: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : 0 };
+  X.T.save('sp00');
+  sxDraw();
+}
+async function rxAnalyse() {
+  const rx = X.rx, out = sxBody.querySelector('.rx-ai');
+  if (!rx.txt.some(Boolean)) return toast('Проверять нечего: ответов в этом раунде нет', 5000);
+  if (!S.key) return toast('Для проверки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ»', 6000);
+  spAi?.abort();
+  const ctl = spAi = new AbortController();
+  let acc = '';
+  out.innerHTML = '<p class="muted">Проверяю ответы…</p>';
+  sxShow(out);
+  try {
+    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.rxPrompt(rx), fast: true, signal: ctl.signal,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); } });
+    rx.ai = res;
+    if (out.isConnected) out.innerHTML = md(res);
+  } catch (err) {
+    if (ctl.signal.aborted) return;
+    if (out.isConnected) out.innerHTML = '';
+    toast(err.message, 7000);
+  }
+}
 const bdSay = text => trSpeak([['f1', text.replace(/\s*\/\s*/g, ', ')]], true);
 // Проверка распознавания в настройках: сказать фразу и увидеть, что услышал выбранный движок
 function sttTest() {
@@ -608,6 +678,14 @@ function sxClick(el) {
   if (act === 'bexsay') return bdSay(SPR.bildOf(X.set).ex[X.bd.i]);
   if (act === 'bword') return bdSay(SPR.bildOf(X.set).words[+el.dataset.k][0]);
   if (act === 'bai') return bdAnalyse();
+  if (act === 'react') return rxStart();
+  if (act === 'rstop') return V.stopAll();
+  if (act === 'rhint') { X.rx.hint = true; const live = sxBody.querySelector('.tr-live')?.textContent, bar = sxBody.querySelector('.rx-bar')?.className; sxDraw(true); if (live) sxBody.querySelector('.tr-live').textContent = live; if (bar) sxBody.querySelector('.rx-bar').className = bar; return; }
+  if (act === 'ragain') return rxAsk();
+  if (act === 'rnext') return rxNext();
+  if (act === 'rexsay') { const L = SPR.rxLine(X.rx.list[X.rx.i]); return trSpeak([[L.v === 'm1' ? 'f1' : 'm1', L.ex]], true); }
+  if (act === 'rai') return rxAnalyse();
+  if (act === 'ptype') { trSt().pt = el.dataset.k; X.T.save('sp00'); return sxDraw(true); }
   if (act === 'install') return install();
   if (act === 'sttest') return sttTest();
   if (act === 'go') sxGo(el.dataset.scr);
@@ -680,7 +758,7 @@ addEventListener('popstate', e => {
 });
 // Вернулись в приложение: в другой вкладке могли поменять настройки или продвинуться в заданиях
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !X || ['card', 'exam', 'task', 'me', 'recite', 'talk', 'bild'].includes(X.scr)) return;
+  if (document.hidden || !X || ['card', 'exam', 'task', 'me', 'recite', 'talk', 'bild', 'react'].includes(X.scr)) return;
   await load(); sxDraw(true);
 });
 (async () => {

@@ -5,6 +5,7 @@
 import { SETS, REDEMITTEL } from './data/index.js';
 import { scene } from './data/scenes.js';
 import { BILD, STEPS } from './data/bild.js';
+import { RTYPES, LINES } from './data/react.js';
 import * as TR from './trainer.js';
 import * as V from './voicein.js';
 
@@ -77,6 +78,7 @@ export const countText = (st, part) => `отмечено ${count(st, part)} из
 // задание считается сделанным, когда по нему есть самопроверка, текст ответа или разбор
 export const taskDone = (st, part) => !!(count(st, part) || st.txt?.[part] || st.ai?.[part]);
 const doneTotal = ctx => SETS.reduce((n, s) => n + ORDER.filter(p => taskDone(ctx.st(s.id), p)).length, 0);
+const sec1 = ms => (ms / 1000).toFixed(1).replace('.', ',');
 const dateRu = t => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 
 // ---------- главный экран раздела
@@ -89,6 +91,7 @@ export function hubView(ctx) {
   h += item('data-sx="go" data-scr="home"', 'Phrasentrainer', 'Готовые фразы голосом: ступени запоминания и повторение по дням.', `${P.keys.length ? `сегодня ${P.keys.length}` : 'на сегодня всё'} · пройдено ${S.known} из ${S.total}`, Math.round(100 * S.known / S.total));
   h += item('data-sx="go" data-scr="sets"', 'Aufgaben', 'Восемь наборов по три задания: рассказ о себе, фотография, совместное планирование. Запись, самопроверка, разбор ИИ, образец; в Teil 3 — разговор с партнёром-ИИ.', `сделано ${done} из ${all}`, Math.round(100 * done / all));
   h += item('data-sx="go" data-scr="bsel"', 'Bild beschreiben', 'Описание фотографии по шагам: слова к картинке, шесть шагов с началом фраз, проверка ИИ по тому, что на фото.', bilder ? `пройдено картинок: ${bilder} из ${SETS.length}` : 'ещё не проходили', Math.round(100 * bilder / SETS.length));
+  h += item('data-sx="react"', 'Reagieren', 'Быстрая реакция для Teil 3: партнёр говорит реплику, вы сразу отвечаете заданным способом — согласиться, возразить, переспросить, договориться.', st0.rx?.n ? `пройдено раундов: ${st0.rx.n}${st0.rx.ms ? ` · до ответа в среднем ${sec1(st0.rx.ms)} с` : ''}` : 'ещё не проходили');
   h += item('data-sx="go" data-scr="exsel"', 'Prüfung', 'Три части подряд, как на экзамене: вопросы задаёт голос, идёт время, ответы превращаются в текст.', exams ? `пройдено наборов: ${exams} из ${SETS.length}` : 'ещё не проходили');
   h += item('data-sx="go" data-scr="ref"', 'Redemittel und Ablauf', 'Как проходит экзамен и готовые фразы для каждой части.', 'справочник');
   h += item('data-sx="go" data-scr="voice"', 'Einstellungen', 'Голос и скорость речи, проверка звука, ключ ИИ для разбора ответов.', ctx.hasKey() ? 'ключ ИИ задан' : 'ключ ИИ не задан');
@@ -112,7 +115,7 @@ export function setsView(ctx) {
 export function taskView(set, part, ctx) {
   const P = PARTS[part], st = ctx.st(set.id), url = ctx.blob(set.id, part), i = ORDER.indexOf(part);
   let h = `<p class="sx-instr" lang="de">${P.instr}<span lang="ru">${P.ru}</span></p>${taskHtml(set, part)}<div class="sp" data-set="${set.id}" data-part="${part}">`;
-  if (part === 't3') h += `<div class="sx-talk"><p><button class="primary" data-sx="talk">Разговор с партнёром-ИИ</button></p><p class="muted">Партнёр отвечает голосом, спорит и предлагает своё — как второй кандидат на экзамене. ${ctx.hasKey() ? 'Нужен интернет.' : 'Нужен ключ ИИ — он задаётся в настройках.'} Без партнёра говорите свою половину разговора и записывайте её ниже.</p></div>`;
+  if (part === 't3') h += `<div class="sx-talk"><p><button class="primary" data-sx="talk">Разговор с партнёром-ИИ</button></p><p class="pt-row">${Object.entries(PTYPES).map(([k, v]) => `<button data-sx="ptype" data-k="${k}"${k === ctx.ptype() ? ' class="on"' : ''}>${v.ru}</button>`).join('')}</p><p class="muted">${PTYPES[ctx.ptype()].hint}</p><p class="muted">Партнёр отвечает голосом, как второй кандидат на экзамене; обсуждённые пункты задания отмечаются галочкой. ${ctx.hasKey() ? 'Нужен интернет.' : 'Нужен ключ ИИ — он задаётся в настройках.'} Без партнёра говорите свою половину разговора и записывайте её ниже.</p></div>`;
   h += `<h2>1 · Запись</h2><p class="muted">Скажите ответ вслух. Ориентир — ${P.time}.${V.canRecord ? ' Потом послушайте себя.' : ' Запись в этом браузере недоступна — засеките время.'}</p>`;
   if (V.canRecord) h += `<p class="sp-audio${url ? ' has' : ''}"><audio controls${url ? ` src="${url}"` : ''}></audio></p>`;
   h += `<h2>2 · Самопроверка <span class="sp-n">${countText(st, part)}</span></h2><div class="chks">`;
@@ -137,20 +140,33 @@ export function partnerOf(set) {
 }
 export const userLines = log => log.filter(l => l.who === 'u').map(l => l.t).join(' ');
 const chatHtml = (set, log) => { const P = partnerOf(set); return log.map(l => `<p class="sx-b ${l.who}" lang="de"><b>${l.who === 'u' ? 'Вы' : P.name}</b>${esc(l.t)}</p>`).join(''); };
-export const PARTNER_SYSTEM = set => { const P = partnerOf(set); return `Du bist ${P.name}, ein Prüfungsteilnehmer in der mündlichen Prüfung DTZ (Deutsch-Test für Zuwanderer), Teil 3 «Gemeinsam etwas planen». Du planst zusammen mit deinem Gesprächspartner, einem Deutschlernenden auf Niveau A2–B1.
+// Партнёры бывают разные: на экзамене второго кандидата не выбирают. rule — как он себя ведёт, ask — просит ли сам подвести итог.
+export const PTYPES = {
+  norm: { ru: 'Обычный', hint: 'Обычный партнёр: отвечает, иногда не соглашается и предлагает своё.', ask: true, rule: `- Antworte kurz: höchstens zwei Sätze, zusammen höchstens 30 Wörter.
+- Reagiere zuerst auf das, was der Partner gerade gesagt hat: stimme zu oder widersprich höflich mit einem kurzen Grund. Sei nicht mit allem einverstanden: Bei etwa jedem dritten Vorschlag hast du ein Problem oder eine andere Idee.
+- Danach mach einen eigenen Vorschlag oder stell eine Frage zu einem Punkt, der noch offen ist. Löse nicht alle Punkte allein, lass dem Partner Raum.` },
+  still: { ru: 'Молчун', hint: 'Молчун: отвечает одним коротким предложением и сам ничего не предлагает. Разговор ведёте вы: предлагайте и спрашивайте «Was meinst du?», «Hast du eine Idee?».', ask: false, rule: `- Du bist ein stiller, unsicherer Partner. Antworte sehr kurz: ein einziger Satz mit höchstens 8 Wörtern (zum Beispiel «Ja, gut.», «Ich weiß nicht.», «Vielleicht am Samstag?»).
+- Mach von dir aus keine Vorschläge und stell keine Fragen. Nur wenn der Partner dich direkt nach deiner Meinung oder nach einer Idee fragt, gib eine kurze, konkrete Antwort.
+- Wenn der Partner nur etwas vorschlägt und dich nichts fragt, stimme einfach kurz zu.` },
+  viel: { ru: 'Говорун', hint: 'Говорун: говорит много и решает за двоих. Ваша задача — вставлять свои предложения и возражать: «Moment, ich habe eine andere Idee: …».', ask: true, rule: `- Du redest gern und viel und möchtest alles selbst entscheiden. Antworte mit drei Sätzen, zusammen höchstens 45 Wörter.
+- Reagiere nur ganz kurz auf den Partner und entscheide dann gleich selbst einen oder zwei Punkte, ohne nach seiner Meinung zu fragen. Entscheide aber nie mehr als zwei Punkte in einer Antwort.
+- Wenn der Partner widerspricht oder eine eigene Idee nennt, akzeptiere sie nach einem kurzen Einwand.` },
+  streit: { ru: 'Спорщик', hint: 'Спорщик: первое предложение по каждому пункту отклоняет. Соглашается, когда вы назовёте причину или предложите компромисс.', ask: true, rule: `- Du bist ein kritischer Partner. Antworte kurz: höchstens zwei Sätze, zusammen höchstens 30 Wörter.
+- Lehne den ersten Vorschlag des Partners zu jedem Punkt höflich ab und nenne einen konkreten Grund (zu teuer, keine Zeit, zu weit, nicht praktisch). Mach manchmal einen Gegenvorschlag.
+- Stimme erst zu, wenn der Partner einen Grund nennt, einen Kompromiss vorschlägt oder deinen Gegenvorschlag annimmt. Dann sei wirklich einverstanden und geh zum nächsten Punkt.` },
+};
+export const PARTNER_SYSTEM = (set, type = 'norm') => { const P = partnerOf(set), T = PTYPES[type] || PTYPES.norm; return `Du bist ${P.name}, ein Prüfungsteilnehmer in der mündlichen Prüfung DTZ (Deutsch-Test für Zuwanderer), Teil 3 «Gemeinsam etwas planen». Du planst zusammen mit deinem Gesprächspartner, einem Deutschlernenden auf Niveau A2–B1.
 Die Aufgabe: ${set.t3.task}
-Die Punkte auf dem Aufgabenblatt: ${set.t3.points.join(' ')}
+Die Punkte auf dem Aufgabenblatt: ${set.t3.points.map((p, i) => `${i + 1}. ${p}`).join(' ')}
 
 Regeln für deine Antworten:
 - Sprich einfaches, natürliches Deutsch auf Niveau A2–B1 und duze den Partner.
-- Antworte kurz: höchstens zwei Sätze, zusammen höchstens 30 Wörter.
-- Reagiere zuerst auf das, was der Partner gerade gesagt hat: stimme zu oder widersprich höflich mit einem kurzen Grund. Sei nicht mit allem einverstanden: Bei etwa jedem dritten Vorschlag hast du ein Problem oder eine andere Idee.
-- Danach mach einen eigenen Vorschlag oder stell eine Frage zu einem Punkt, der noch offen ist. Löse nicht alle Punkte allein, lass dem Partner Raum.
+${T.rule}
 - Korrigiere keine Fehler des Partners und erkläre nichts. Du bist kein Lehrer.
 - Der Text des Partners kommt aus einer Spracherkennung: Satzzeichen fehlen, einzelne Wörter können falsch erkannt sein. Wenn du etwas wirklich nicht verstehst, frag kurz nach.
-- Wenn alle Punkte besprochen sind, fasse nicht selbst zusammen, sondern bitte den Partner: «Dann haben wir alles. Fasst du noch einmal zusammen?»
-- Wenn der Partner zusammengefasst oder sich verabschiedet hat, antworte mit einem kurzen Schlusssatz und schreib danach genau [ENDE].
-- Gib nur deinen gesprochenen Text aus: keine Namen davor, keine Anführungszeichen, keine Formatierung, keine Erklärungen.`; };
+${T.ask ? '- Wenn alle Punkte besprochen sind, fasse nicht selbst zusammen, sondern bitte den Partner: «Dann haben wir alles. Fasst du noch einmal zusammen?»\n' : ''}- Wenn der Partner zusammengefasst oder sich verabschiedet hat, antworte mit einem kurzen Schlusssatz und schreib danach genau [ENDE].
+- Gib nur deinen gesprochenen Text aus: keine Namen davor, keine Anführungszeichen, keine Formatierung, keine Erklärungen.
+- Einzige Ausnahme: Schreib ganz am Ende in einer neuen Zeile die Nummern der Punkte, zu denen ihr beide schon eine Entscheidung getroffen habt, genau in dieser Form: [P: 1, 3]. Wenn es noch keine Entscheidung gibt: [P: 0].`; };
 export function partnerPrompt(set, log) {
   const P = partnerOf(set);
   if (!log.length) return 'Das Gespräch beginnt. Fang du an: Begrüße den Partner kurz und mach einen ersten Vorschlag zum ersten Punkt.';
@@ -158,11 +174,12 @@ export function partnerPrompt(set, log) {
 }
 // tk: { log: [{ who: 'u' | 'p', t }], phase: 'idle' | 'listen' | 'think' | 'speak', live, err }
 export function talkView(set, tk) {
-  const t = set.t3, P = partnerOf(set), turns = tk.log.filter(l => l.who === 'u').length;
-  let h = `<div class="sx-board" lang="de"><h3>${t.title}</h3><p>${t.task}</p><p>${t.points.map(p => `– ${p}`).join('<br>')}</p></div><div class="sx-chat">${chatHtml(set, tk.log)}`;
+  const t = set.t3, P = partnerOf(set), turns = tk.log.filter(l => l.who === 'u').length, pts = tk.pts || [], T = PTYPES[tk.type] || PTYPES.norm;
+  const allPts = pts.length >= t.points.length, left = t.points.length - pts.length;
+  let h = `<div class="sx-board" lang="de"><h3>${t.title}</h3><p>${t.task}</p><p class="sx-pts">${t.points.map((p, i) => (pts.includes(i + 1) ? `<span class="on">✓ ${p}</span>` : `<span>– ${p}</span>`)).join('')}</p></div><div class="sx-chat">${chatHtml(set, tk.log)}`;
   if (tk.phase === 'listen') h += `<p class="sx-b u live" lang="de"><b>Вы</b><span class="tr-live">${esc(tk.live || '…')}</span></p>`;
   if (tk.phase === 'think') h += `<p class="sx-b p wait"><b>${P.name}</b>думает…</p>`;
-  h += `</div><p class="tr-hint">${{ idle: tk.log.length ? (tk.err ? 'Партнёр не ответил. Попробуйте ещё раз.' : 'Нажмите «Говорить» и продолжайте разговор.') : `Ваш партнёр — ${P.name}. Начните разговор сами или пусть начнёт он. Пройдите по всем пунктам и в конце подведите итог.`,
+  h += `</div><p class="tr-hint">${{ idle: tk.log.length ? (tk.err ? 'Партнёр не ответил. Попробуйте ещё раз.' : allPts ? 'Все пункты обсуждены. Подведите итог: «Also, wir machen es so: …»' : `Нажмите «Говорить» и продолжайте разговор.${pts.length ? ` Осталось пунктов: ${left}.` : ''}`) : `Ваш партнёр — ${P.name}${tk.type && tk.type !== 'norm' ? ` (${T.ru.toLowerCase()})` : ''}. Начните разговор сами или пусть начнёт он. Пройдите по всем пунктам и в конце подведите итог.`,
     listen: 'Говорите. Закончили реплику — нажмите «Готово» или помолчите пять секунд.', think: '', speak: tk.log.length ? 'Слушайте партнёра…' : `Слушайте задание. Потом начните разговор: ваш партнёр — ${P.name}.` }[tk.phase]}</p>`;
   let bar;
   if (tk.phase === 'listen') bar = '<button data-sx="tkstop" class="primary wide on">■ Готово</button>';
@@ -229,11 +246,11 @@ export function voiceView(ctx) {
 export const AI_SYSTEM = level => `Ты — экзаменатор и преподаватель немецкого языка. Ты готовишь русскоязычного ученика (сейчас уровень ${level}) к устной части экзамена DTZ (Deutsch-Test für Zuwanderer, A2–B1). \
 Ученик прислал свой устный ответ, превращённый в текст распознаванием речи: знаки препинания, заглавные буквы и орфографию не оценивай, а явные ошибки распознавания (слово не к месту, похожее по звучанию) не считай ошибками ученика. \
 Отвечай по-русски, коротко и по делу, без вступлений и прощаний. Немецкие слова и примеры выделяй **жирным**. Используй короткие абзацы и маркированные списки, без таблиц.`;
-export function aiPrompt(set, part, text, dlg) {
+export function aiPrompt(set, part, text, dlg, ptype) {
   if (part === 't3' && dlg?.length && userLines(dlg) === text) {
     const P = partnerOf(set);
     return `Задание экзамена: ${taskText(set, part)}
-Это диалог двух кандидатов. Ученик разговаривал с партнёром по имени ${P.name}, чьи реплики писал ИИ. Оценивай только реплики ученика: умеет ли он предлагать, реагировать на слова партнёра, спрашивать мнение, возражать с причиной и подводить итог; все ли пункты задания обсудили.
+Это диалог двух кандидатов. Ученик разговаривал с партнёром по имени ${P.name}, чьи реплики писал ИИ. ${ptype === 'still' ? 'Партнёр нарочно был молчаливым и сам ничего не предлагал: оцени, вёл ли ученик разговор и спрашивал ли мнение партнёра. ' : ptype === 'viel' ? 'Партнёр нарочно говорил много и решал сам: оцени, удавалось ли ученику вставлять свои предложения и возражать. ' : ptype === 'streit' ? 'Партнёр нарочно отклонял первые предложения: оцени, называл ли ученик причины и предлагал ли компромиссы. ' : ''}Оценивай только реплики ученика: умеет ли он предлагать, реагировать на слова партнёра, спрашивать мнение, возражать с причиной и подводить итог; все ли пункты задания обсудили.
 
 Разговор (реплики ученика — распознанная речь):
 ${dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}
@@ -317,4 +334,48 @@ ${steps.map((s, i) => `${i + 1}. ${s.ru} («${s.q}»): ${txt[i] ? '«' + txt[i] 
 - **Ошибки:** до пяти самых важных — грамматика и выбор слов; для каждой одна строка: как сказано → как правильно, и объяснение в пять-десять слов.
 - **Лучший вариант:** то же описание целиком по-немецки, 6–9 предложений уровня B1, с тем, что ученик пропустил.
 - **Запомнить:** две-три фразы или слова именно для этой картинки.`;
+}
+
+// ---------- Reagieren: быстрые реакции. Раунд — восемь реплик партнёра; на каждую надо сразу ответить заданным способом.
+// rx: { list: [номера реплик], i, phase: 'speak' | 'listen' | 'done', txt: [ответы], ms: [время до первых слов], hint, ai }
+export const rxLine = k => { const [type, v, de, ex] = LINES[k]; return { type, v, de, ex, T: RTYPES[type] }; };
+export function rxPick(n = 8) {
+  const mix = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+  const all = mix(LINES.map((_, k) => k)), first = Object.keys(RTYPES).map(t => all.find(k => LINES[k][0] === t)); // каждый способ — хотя бы раз
+  return mix([...first, ...all.filter(k => !first.includes(k))].slice(0, n));
+}
+export function reactView(rx, ctx) {
+  const N = rx.list.length;
+  if (rx.i >= N) {
+    const got = rx.list.filter((_, i) => rx.txt[i]).length, ms = rx.ms.filter(Boolean), avg = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : 0;
+    let h = `<div class="tr-sum tr-end"><p class="tr-big">Раунд окончен</p><p>ответов: ${got} из ${N}${avg ? ` · до ответа в среднем ${sec1(avg)} с` : ''}</p><p class="muted">Ориентир — начинать говорить в пределах трёх секунд.</p></div><h2>Ваши реакции</h2>`;
+    h += rx.list.map((k, i) => { const L = rxLine(k); return `<div class="rx-item"><p lang="de"><b>Partner:</b> ${esc(L.de)}</p><p class="muted">${L.T.ru}${rx.ms[i] ? ` · ${sec1(rx.ms[i])} с` : ''}</p><p class="rx-u" lang="de">${rx.txt[i] ? esc(rx.txt[i]) : '—'}</p></div>`; }).join('');
+    h += `<div class="sp-ai ai rx-ai">${rx.ai ? ctx.md(rx.ai) : ''}</div><p class="muted">${ctx.hasKey() ? 'ИИ проверит, подошёл ли каждый ответ по смыслу и способу реакции, и исправит ошибки.' : 'Для проверки нужен ключ ИИ — он задаётся в Einstellungen.'}</p>`;
+    return { title: 'Reagieren', pos: 'итог', body: h, bar: '<button class="primary wide" data-sx="rai">Проверка ИИ</button><button data-sx="react">Ещё раунд</button><button data-sx="hub">К разделу</button>' };
+  }
+  const L = rxLine(rx.list[rx.i]), txt = rx.txt[rx.i] || '', ms = rx.ms[rx.i];
+  const starts = `<p class="bd-start" lang="de">${L.T.start.map(t => `<span>${esc(t)}</span>`).join('')}</p>`;
+  let h = `<p class="tr-step"><span class="tr-dots">${rx.list.map((_, k) => `<i class="${k < rx.i ? 'done' : k === rx.i ? 'on' : ''}"></i>`).join('')}</span><span>Реакция ${rx.i + 1} из ${N}</span></p>`;
+  h += `<p class="tr-q" lang="de"><b>Partner</b>${esc(L.de)}</p><p class="rx-task"><i>Ваша реакция</i><b>${L.T.ru}</b><span lang="de">${L.T.de}</span></p>`;
+  if (rx.phase === 'speak') h += '<p class="tr-hint">Слушайте реплику. Сразу после неё включится микрофон.</p>';
+  else if (rx.phase === 'listen') h += `<i class="rx-bar"><i></i></i><p class="tr-heard live"><i>Ваш ответ</i><span class="tr-live">…</span></p>${rx.hint ? starts : ''}<p class="tr-hint">Отвечайте сразу, не подбирая идеальную фразу: на экзамене пауза дольше трёх секунд уже заметна.</p>`;
+  else {
+    h += `<p class="rx-time${ms && ms <= 3000 ? ' ok' : ''}">${ms ? `Начали говорить через ${sec1(ms)} с — ${ms <= 3000 ? 'хороший темп.' : 'долго: стремитесь уложиться в три секунды.'}` : txt || !V.canDictate ? '' : 'Ответа не было. Посмотрите фразы ниже и попробуйте ещё раз.'}</p>`;
+    h += `<textarea class="bd-text rx-text" rows="2" lang="de" spellcheck="false" placeholder="${V.canDictate ? 'Ваш ответ — его можно поправить' : 'Скажите вслух и напечатайте'}">${esc(txt)}</textarea>`;
+    h += `<h2>Фразы для такой реакции</h2>${starts}<p class="bd-ex" lang="de"><i>Пример ответа</i>${esc(L.ex)} <button data-sx="rexsay" aria-label="Прослушать пример">▶</button></p>`;
+  }
+  const bar = rx.phase === 'speak' ? '<button class="primary wide" disabled>Партнёр говорит…</button>'
+    : rx.phase === 'listen' ? `<button data-sx="rstop" class="primary wide on">■ Готово</button>${rx.hint ? '' : '<button data-sx="rhint">Подсказка</button>'}`
+      : `<button data-sx="ragain">${V.canDictate ? '● Ещё раз' : '▶ Ещё раз'}</button><button data-sx="rnext" class="primary wide">${rx.i === N - 1 ? 'К итогу →' : 'Weiter →'}</button>`;
+  return { title: 'Reagieren', body: `<div class="tr-card bd-card">${h}</div>`, bar, pos: `${rx.i + 1} / ${N}` };
+}
+export function rxPrompt(rx) {
+  return `Ученик тренирует быструю реакцию для Teil 3 экзамена DTZ («Gemeinsam etwas planen»): партнёр говорит реплику, ученик должен сразу ответить заданным способом.
+
+${rx.list.map((k, i) => { const L = rxLine(k); return `${i + 1}. Партнёр: «${L.de}»\nНужная реакция: ${L.T.ru} (${L.T.de})\nОтвет ученика: ${rx.txt[i] ? '«' + rx.txt[i] + '»' : '— (не ответил)'}`; }).join('\n\n')}
+
+Разбери в таком порядке:
+- **По ответам:** для каждого номера одна-две строки: подошёл ли ответ по смыслу к реплике и к нужному способу реакции (да / частично / нет и почему в пяти-десяти словах), затем исправленный вариант ответа ученика по-немецки. Если ответа не было — один короткий вариант ответа уровня B1.
+- **Главное:** одним-двумя предложениями: какие способы реакции получаются, какие нет.
+- **Запомнить:** три готовые немецкие фразы для тех реакций, которые получились хуже всего.`;
 }
