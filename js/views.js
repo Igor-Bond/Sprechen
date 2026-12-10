@@ -4,6 +4,7 @@
 // Каждая функция …View возвращает { title, body, bar, pos }: заголовок, середину экрана, нижние кнопки и надпись справа в шапке.
 import { SETS, REDEMITTEL } from './data/index.js';
 import { scene } from './data/scenes.js';
+import { BILD, STEPS } from './data/bild.js';
 import * as TR from './trainer.js';
 import * as V from './voicein.js';
 
@@ -82,11 +83,12 @@ const dateRu = t => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', mo
 // ctx: { st(id), day, md(text), hasKey(), blob(id, part), speechBox() }
 export function hubView(ctx) {
   const st0 = ctx.st('sp00'), S = TR.stats(st0, ctx.day), P = TR.plan(st0, ctx.day), done = doneTotal(ctx), all = SETS.length * ORDER.length;
-  const exams = SETS.filter(s => ctx.st(s.id).exam).length;
+  const exams = SETS.filter(s => ctx.st(s.id).exam).length, bilder = SETS.filter(s => ctx.st(s.id).bild?.n).length;
   const item = (act, title, ru, state, pct) => `<button class="tr-block" ${act}><b lang="de">${title}</b><span>${ru}</span><span class="tr-st">${state}</span>${pct == null ? '' : `<i class="prog"><i style="width:${pct}%"></i></i>`}</button>`;
   let h = '<div class="tr-blocks">';
   h += item('data-sx="go" data-scr="home"', 'Phrasentrainer', 'Готовые фразы голосом: ступени запоминания и повторение по дням.', `${P.keys.length ? `сегодня ${P.keys.length}` : 'на сегодня всё'} · пройдено ${S.known} из ${S.total}`, Math.round(100 * S.known / S.total));
   h += item('data-sx="go" data-scr="sets"', 'Aufgaben', 'Восемь наборов по три задания: рассказ о себе, фотография, совместное планирование. Запись, самопроверка, разбор ИИ, образец; в Teil 3 — разговор с партнёром-ИИ.', `сделано ${done} из ${all}`, Math.round(100 * done / all));
+  h += item('data-sx="go" data-scr="bsel"', 'Bild beschreiben', 'Описание фотографии по шагам: слова к картинке, шесть шагов с началом фраз, проверка ИИ по тому, что на фото.', bilder ? `пройдено картинок: ${bilder} из ${SETS.length}` : 'ещё не проходили', Math.round(100 * bilder / SETS.length));
   h += item('data-sx="go" data-scr="exsel"', 'Prüfung', 'Три части подряд, как на экзамене: вопросы задаёт голос, идёт время, ответы превращаются в текст.', exams ? `пройдено наборов: ${exams} из ${SETS.length}` : 'ещё не проходили');
   h += item('data-sx="go" data-scr="ref"', 'Redemittel und Ablauf', 'Как проходит экзамен и готовые фразы для каждой части.', 'справочник');
   h += item('data-sx="go" data-scr="voice"', 'Einstellungen', 'Голос и скорость речи, проверка звука, ключ ИИ для разбора ответов.', ctx.hasKey() ? 'ключ ИИ задан' : 'ключ ИИ не задан');
@@ -255,4 +257,64 @@ ${dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}
 - **Исправленный ответ:** тот же ответ целиком по-немецки, без ошибок, не усложняя его сверх уровня B1.
 - **Уровень:** одним предложением — ближе к A2 или к B1 и почему.
 - **Что добавить до B1:** две-три готовые немецкие фразы именно для этого ответа.`;
+}
+
+// ---------- Bild beschreiben: описание фотографии по шагам. Сначала слова к картинке, потом шесть шагов (тема → кто и где → что делают →
+// детали → предположение → свой опыт), у каждого — начала фраз и пример; в конце описание целиком и проверка ИИ по содержанию фото.
+export const bildOf = id => BILD[id];
+export const bildSteps = set => STEPS.map((s, i) => (i === STEPS.length - 1 ? { ...s, q: set.t2.ask[0] } : s));
+const bildWords = B => `<div class="bd-words">${B.words.map(([de, ru], k) => `<button data-sx="bword" data-k="${k}"><b lang="de">${esc(de)}</b><span>${esc(ru)}</span></button>`).join('')}</div>`;
+export function bselView(ctx) {
+  let h = '<p class="muted">На экзамене на описание картинки нет времени на подготовку, поэтому нужна привычная схема. Здесь она отрабатывается по шагам: сначала слова к фотографии, потом шесть шагов с началом фраз, в конце — проверка ИИ: всё ли, что есть на фото, вы назвали. Когда схема станет привычной, описывайте целиком в разделе Aufgaben.</p><div class="bd-list">';
+  for (const set of SETS) {
+    const b = ctx.st(set.id).bild;
+    h += `<button class="bd-pick" data-sx="bild" data-set="${set.id}"><img src="${PHOTOS}${set.t2.img}" alt="" loading="lazy" width="150" height="100"><b lang="de">${esc(set.t2.topic.replace(/^Thema:\s*/, ''))}</b><span>${b?.n ? `пройдено раз: ${b.n} · ${dateRu(b.at)}` : 'ещё не проходили'}</span></button>`;
+  }
+  return { title: 'Bild beschreiben', body: h + '</div>', bar: '', pos: '' };
+}
+// bd: { i: −1 слова | 0…5 шаги | 6 итог, txt: [текст по шагам], phase: 'idle' | 'listen', ex: показан ли пример, ai: разбор }
+export function bildView(set, bd, ctx) {
+  const B = BILD[set.id], steps = bildSteps(set), N = steps.length, title = `Bild · ${set.t2.topic.replace(/^Thema:\s*/, '')}`;
+  const photo = `<div class="sx-photo bd-photo"><img src="${PHOTOS}${set.t2.img}" alt="Bild zur Aufgabe" width="900" height="600"></div>`;
+  if (bd.i < 0) {
+    return { title, pos: 'слова', bar: '<button class="primary wide" data-sx="bnext">Описывать по шагам →</button>',
+      body: `${photo}<h2>Слова к этой картинке</h2><p class="muted">Нажмите на слово — голос его прочитает. Повторите каждое вслух, потом переходите к описанию.</p>${bildWords(B)}` };
+  }
+  if (bd.i >= N) {
+    const all = bd.txt.filter(Boolean).join(' '), n = all.split(/\s+/).filter(Boolean).length;
+    let h = `<div class="tr-sum tr-end"><p class="tr-big">Описание готово</p><p>${n ? `слов: ${n} — на экзамене хватает 60–90` : 'текста нет: шаги пройдены без записи'}</p></div>`;
+    h += `<h2>Ваше описание</h2><p class="bd-all" lang="de">${all ? bd.txt.map(t => (t ? esc(t) : '')).filter(Boolean).join('<br>') : '—'}</p>`;
+    h += `<div class="sp-ai ai bd-ai">${bd.ai ? ctx.md(bd.ai) : ''}</div>`;
+    h += `<details class="bd-voc"><summary>Пример описания целиком</summary><p lang="de">${B.ex.map(esc).join(' ')}</p></details>`;
+    h += `<p class="muted">${ctx.hasKey() ? 'ИИ сверит ваш текст с тем, что есть на фотографии, и покажет, чего не хватило.' : 'Для проверки нужен ключ ИИ — он задаётся в Einstellungen.'} Следующий шаг — то же самое без подсказок и на время.</p>`;
+    return { title, pos: 'итог', body: h,
+      bar: `<button class="primary wide" data-sx="bai">Проверка ИИ</button><button data-sx="task" data-set="${set.id}" data-part="t2">Целиком, без подсказок →</button><button data-sx="bild" data-set="${set.id}">Ещё раз</button>` };
+  }
+  const s = steps[bd.i], txt = bd.txt[bd.i] || '';
+  let h = `<p class="tr-step"><span class="tr-dots">${steps.map((_, k) => `<i class="${k < bd.i ? 'done' : k === bd.i ? 'on' : ''}"></i>`).join('')}</span><span>Шаг ${bd.i + 1} из ${N} · ${s.ru}</span></p>`;
+  h += `${photo}<p class="tr-q" lang="de">${esc(s.q)}</p><p class="muted">${s.tip}</p>`;
+  h += `<p class="bd-start" lang="de">${s.start.map(t => `<span>${esc(t)}</span>`).join('')}</p>`;
+  h += bd.phase === 'listen' ? `<p class="tr-heard live"><i>Ваш ответ</i><span class="tr-live">…</span></p>`
+    : `<textarea class="bd-text" rows="3" lang="de" spellcheck="false" placeholder="${V.canDictate ? 'Нажмите «Говорить» — или напечатайте' : 'Скажите вслух и напечатайте'}">${esc(txt)}</textarea>`;
+  if (bd.ex) h += `<p class="bd-ex" lang="de"><i>Пример</i>${esc(B.ex[bd.i])} <button data-sx="bexsay" aria-label="Прослушать пример">▶</button></p>`;
+  else h += '<p class="btns"><button data-sx="bex">Показать пример</button></p>';
+  h += `<details class="bd-voc"><summary>Слова к картинке</summary>${bildWords(B)}</details>`;
+  const bar = bd.phase === 'listen' ? '<button data-sx="bstop" class="primary wide on">■ Готово</button>'
+    : (V.canDictate ? `<button data-sx="bsay" class="${txt ? '' : 'primary wide'}">● ${txt ? 'Ещё раз' : 'Говорить'}</button>` : '') + `<button data-sx="bnext" class="${txt || !V.canDictate ? 'primary wide' : ''}">${bd.i === N - 1 ? 'К итогу →' : 'Weiter →'}</button>`;
+  return { title, body: `<div class="tr-card bd-card">${h}</div>`, bar, pos: `${bd.i + 1} / ${N}` };
+}
+export function bildPrompt(set, txt) {
+  const steps = bildSteps(set);
+  return `Ученик тренирует описание фотографии для Teil 2 экзамена DTZ («Über Erfahrungen sprechen»). Он описывал её по шагам.
+${set.t2.topic}. Что на самом деле на фотографии: ${set.t2.pic}
+
+Ответы ученика по шагам (распознанная речь; пустой шаг — ничего не сказал):
+${steps.map((s, i) => `${i + 1}. ${s.ru} («${s.q}»): ${txt[i] ? '«' + txt[i] + '»' : '—'}`).join('\n')}
+
+Разбери в таком порядке:
+- **Содержание:** что из того, что есть на фотографии, названо верно, а что пропущено или названо неверно (люди, место, действия, заметные детали). Конкретно, по списку, не больше пяти пунктов.
+- **Схема:** одной-двумя фразами: какие шаги получились, какие слабые (особенно предположение и свой опыт).
+- **Ошибки:** до пяти самых важных — грамматика и выбор слов; для каждой одна строка: как сказано → как правильно, и объяснение в пять-десять слов.
+- **Лучший вариант:** то же описание целиком по-немецки, 6–9 предложений уровня B1, с тем, что ученик пропустил.
+- **Запомнить:** две-три фразы или слова именно для этой картинки.`;
 }

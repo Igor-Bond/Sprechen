@@ -110,9 +110,11 @@ function sxDraw(keep = false) {
   if (X.scr === 'done' && !X.sess) X.scr = 'home';
   if (X.scr === 'recite') { if (!st.own?.on || !TR.sentences(st.own.text).length) X.scr = 'me'; else if (!X.ui?.rc) X.ui = { rc: true, phase: 'idle' }; }
   if (X.scr === 'talk' && !X.tk) X.scr = 'task';
+  if (X.scr === 'bild' && (!X.bd || !set)) X.scr = 'bsel';
   if ((X.scr === 'task' || X.scr === 'exam' || X.scr === 'exdone') && !set || X.scr === 'exam' && !X.ex) X.scr = 'hub';
   const v = ({
     hub: () => SPR.hubView(c), ref: () => SPR.refView(), sets: () => SPR.setsView(c), task: () => SPR.taskView(set, X.part, c), voice: () => SPR.voiceView(c),
+    bsel: () => SPR.bselView(c), bild: () => SPR.bildView(set, X.bd, c),
     talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView(c), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
     home: () => ({ title: 'Phrasentrainer', ...TR.homeView(st, day, trEnv()) }), card: () => ({ title: 'Phrasentrainer', ...TR.cardView(X.cur, X.ui, X.sess, trEnv()) }),
     done: () => ({ title: 'Phrasentrainer', ...TR.doneView(X.sess, st, day) }), me: () => ({ title: 'Meine Daten', ...TR.meView(st.me, st.own) }), recite: () => ({ title: 'Mein Text', ...TR.reciteView(st.own, X.ui, trEnv()) }),
@@ -136,7 +138,7 @@ function sxGo(scr, p = {}, mode = 'push') {
   sxLeave();
   Object.assign(X, p, { scr });
   // карточку и прогон из истории не восстановить: «вперёд» вернёт на их список
-  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part } };
+  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'bild' ? 'bsel' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part } };
   if (mode === 'push') history.pushState(state, ''); else if (mode === 'replace') history.replaceState(state, '');
   sxDraw();
   if (scr === 'voice' && Sp.status() !== 'ok') Sp.ready().then(() => { if (X.scr === 'voice') sxDraw(true); });
@@ -370,6 +372,8 @@ async function spAnalyse(vid, part, box) {
     toast(err.message, 7000);
   }
 }
+// текст шага в «Bild beschreiben» можно поправить или напечатать руками
+sxBody.addEventListener('input', e => { const ta = e.target.closest?.('.bd-text'); if (ta && X?.scr === 'bild' && X.bd) X.bd.txt[X.bd.i] = ta.value.trim(); });
 // напечатанный ответ сохраняется сам
 sxBody.addEventListener('input', debounce(e => {
   const ta = e.target.closest?.('.sp-text');
@@ -525,6 +529,56 @@ function tkSave(tk) {
 }
 const tkEnd = () => (X.tk?.exam ? exFinish() : history.back()); // в прогоне — к итогу; иначе назад, на экран задания Teil 3 (разговор сохранится по дороге)
 
+// --- Bild beschreiben: описание фотографии по шагам (разметка — SPR.bildView)
+function bdStart(setId) { sxGo('bild', { set: setId, bd: { i: -1, txt: [], phase: 'idle', ex: false, ai: '' } }, X.scr === 'bild' ? 'replace' : 'push'); }
+function bdSave(bd) { const st = X.T.st(X.set); st.bild = { n: (st.bild?.n || 0) + (bd.counted ? 0 : 1), at: Date.now(), txt: bd.txt.slice(0, 6) }; bd.counted = true; X.T.save(X.set); }
+function bdStep(d) {
+  const bd = X.bd, n = SPR.bildSteps(SPR.setOf(X.set)).length;
+  V.stopAll(true); Sp.stop();
+  Object.assign(bd, { i: clamp(bd.i + d, -1, n), phase: 'idle', ex: false });
+  if (bd.i === n) bdSave(bd);
+  sxDraw();
+}
+function bdListen() {
+  const bd = X.bd, i = bd.i;
+  let heard = '';
+  Sp.stop();
+  bd.phase = 'listen'; bd.txt[i] = '';
+  sxDraw(true); micWait();
+  V.dictate({
+    wait: 15000, silence: 6000, ...mic(SPR.bildOf(X.set).words.map(w => w[0]).join(', ')),
+    onText: t => { heard = t; const o = sxBody.querySelector('.tr-live'); if (o && t && X.bd === bd && bd.i === i) o.textContent = t; },
+    onEnd: err => {
+      if (X.bd !== bd) return;
+      if (err) toast(err.message, 7000);
+      // Whisper отдаёт текст не сразу: если шаг уже сменили, ответ всё равно ложится в свой шаг
+      if (heard.trim()) bd.txt[i] = heard.trim();
+      if (bd.i === i) bd.phase = 'idle'; else if (bd.counted) bdSave(bd);
+      if (X.scr === 'bild') sxDraw(true);
+    },
+  });
+}
+async function bdAnalyse() {
+  const bd = X.bd, set = SPR.setOf(X.set), out = sxBody.querySelector('.bd-ai');
+  if (bd.txt.filter(Boolean).join(' ').split(/\s+/).length < 8) return toast('Сначала пройдите шаги: нужен хотя бы короткий текст описания', 5000);
+  if (!S.key) return toast('Для проверки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ»', 6000);
+  spAi?.abort();
+  const ctl = spAi = new AbortController();
+  let acc = '';
+  out.innerHTML = '<p class="muted">Сверяю описание с фотографией…</p>';
+  sxShow(out);
+  try {
+    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.bildPrompt(set, bd.txt), fast: true, signal: ctl.signal,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); } });
+    bd.ai = res;
+    if (out.isConnected) out.innerHTML = md(res);
+  } catch (err) {
+    if (ctl.signal.aborted) return;
+    if (out.isConnected) out.innerHTML = '';
+    toast(err.message, 7000);
+  }
+}
+const bdSay = text => trSpeak([['f1', text.replace(/\s*\/\s*/g, ', ')]], true);
 // Проверка распознавания в настройках: сказать фразу и увидеть, что услышал выбранный движок
 function sttTest() {
   const out = sxBody.querySelector('.stt-out'), put = t => { if (out.isConnected) out.textContent = t; };
@@ -546,6 +600,14 @@ function sxClick(el) {
   if (act === 'tkstop') return V.stopAll();
   if (act === 'tkfirst' || act === 'tkretry') return tkReply();
   if (act === 'tkend') return tkEnd();
+  if (act === 'bild') return bdStart(el.dataset.set);
+  if (act === 'bnext') return bdStep(1);
+  if (act === 'bsay') return bdListen();
+  if (act === 'bstop') return V.stopAll();
+  if (act === 'bex') { X.bd.ex = true; return sxDraw(true); }
+  if (act === 'bexsay') return bdSay(SPR.bildOf(X.set).ex[X.bd.i]);
+  if (act === 'bword') return bdSay(SPR.bildOf(X.set).words[+el.dataset.k][0]);
+  if (act === 'bai') return bdAnalyse();
   if (act === 'install') return install();
   if (act === 'sttest') return sttTest();
   if (act === 'go') sxGo(el.dataset.scr);
@@ -618,7 +680,7 @@ addEventListener('popstate', e => {
 });
 // Вернулись в приложение: в другой вкладке могли поменять настройки или продвинуться в заданиях
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !X || ['card', 'exam', 'task', 'me', 'recite', 'talk'].includes(X.scr)) return;
+  if (document.hidden || !X || ['card', 'exam', 'task', 'me', 'recite', 'talk', 'bild'].includes(X.scr)) return;
   await load(); sxDraw(true);
 });
 (async () => {

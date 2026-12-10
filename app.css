@@ -201,3 +201,23 @@ a { color: var(--accent); }
 .tr-de.tr-long { font-size: 19px; font-weight: 500; min-height: 0; }
 .sx-inst { display: flex; flex-direction: column; gap: 6px; margin: 16px 0 4px; font-size: 13.5px; }
 .sx-inst button { align-self: flex-start; }
+
+/* Bild beschreiben: описание фотографии по шагам */
+.bd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.bd-pick { display: flex; flex-direction: column; gap: 3px; text-align: left; background: var(--card); padding: 8px; border-radius: 12px; }
+.bd-pick img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; margin-bottom: 4px; }
+.bd-pick b { font-size: 15px; line-height: 1.25; }
+.bd-pick span { color: var(--muted); font-size: 12.5px; }
+.bd-photo img { max-height: 34vh; width: auto; max-width: 100%; }
+.bd-words { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.bd-words button { display: flex; flex-direction: column; gap: 1px; text-align: left; background: var(--card); padding: 8px 10px; line-height: 1.3; }
+.bd-words b { font-family: var(--font); font-size: 16px; font-weight: 600; }
+.bd-words span { color: var(--muted); font-size: 13px; }
+.bd-start { display: flex; flex-wrap: wrap; gap: 6px; }
+.bd-start span { font-family: var(--font); font-size: 15.5px; border: 1px dashed var(--line); border-radius: 8px; padding: 4px 9px; background: var(--card); }
+.bd-text { width: 100%; box-sizing: border-box; font: 17px/1.4 var(--font); color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; resize: vertical; }
+.bd-ex { font-family: var(--font); font-size: 16.5px; line-height: 1.4; background: var(--soft); border-radius: 10px; padding: 10px 12px; }
+.bd-ex i { display: block; font: 600 12px var(--ui); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.bd-ex button { padding: 2px 9px; margin-left: 4px; }
+.bd-voc summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.bd-all { font-family: var(--font); font-size: 17px; line-height: 1.45; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
