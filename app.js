@@ -493,15 +493,17 @@ async function tkReply() {
   const ctl = tkAi = new AbortController();
   Object.assign(tk, { phase: 'think', err: false });
   tkDraw();
-  let text;
+  let text, late = false;
+  // партнёр не должен молчать бесконечно: через 30 секунд запрос снимается и появляется кнопка «Ответ партнёра ещё раз»
+  const limit = setTimeout(() => { late = true; ctl.abort(); }, 30000);
   try {
-    text = await explain({ key: S.key, model: S.model, sys: SPR.PARTNER_SYSTEM(set), user: SPR.partnerPrompt(set, tk.log), fast: true, onText: () => {}, signal: ctl.signal });
+    text = await explain({ key: S.key, model: S.model, sys: SPR.PARTNER_SYSTEM(set), user: SPR.partnerPrompt(set, tk.log), fast: true, quick: true, onText: () => {}, signal: ctl.signal });
   } catch (err) {
     if (!tkLive(tk) || tk.tok !== tok) return;
-    toast(err.message, 7000);
+    toast(late ? 'Партнёр не ответил за 30 секунд. Нажмите «Ответ партнёра ещё раз».' : err.message, 7000);
     Object.assign(tk, { phase: 'idle', err: true });
     return tkDraw();
-  }
+  } finally { clearTimeout(limit); }
   if (!tkLive(tk) || tk.tok !== tok) return;
   const end = /\[ENDE\]/i.test(text);
   text = text.replace(/\[ENDE\]/gi, '').replace(/[*_#`«»"]/g, '').replace(/\s+/g, ' ').trim();

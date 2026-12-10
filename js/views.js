@@ -27,10 +27,10 @@ export const PARTS = {
   t2: {
     title: 'Teil 2 · Über Erfahrungen sprechen', short: 'Teil 2', time: 'около 3 минут: описание и свой опыт',
     instr: 'Sehen Sie sich das Bild an. Erzählen Sie: Was sehen Sie? Was für eine Situation zeigt das Bild? Danach sprechen Sie über Ihre eigenen Erfahrungen.',
-    ru: 'Опишите картинку и ситуацию, затем расскажите о своём опыте и сравните со своей страной. Сначала опишите, что видно, потом скажите, что это за ситуация.',
+    ru: 'Опишите картинку и ситуацию: сначала что видно, потом что это за ситуация. Затем экзаменатор задаёт один-два вопроса о вашем опыте; часто спрашивают, как это устроено в вашей стране. Сами сравнивать с родиной не обязаны — но если спросили, ответьте двумя-тремя предложениями.',
     who: { f: 'Kandidatin', m: 'Kandidat', x: ['Prüfer', 'Prüferin'] },
     checks: ['Сказал(а), кто на картинке, где они и что делают', 'Было предположение: ich glaube, vielleicht, wahrscheinlich', 'Рассказал(а) о своём опыте — с примером из жизни',
-      'Сравнил(а) со своей страной: bei uns …, in meiner Heimat …', 'Говорил(а) полторы-две минуты без долгих пауз'],
+      'На вопрос о своей стране (если его задали) ответил(а): bei uns …, in meiner Heimat …', 'Говорил(а) полторы-две минуты без долгих пауз'],
   },
   t3: {
     title: 'Teil 3 · Gemeinsam etwas planen', short: 'Teil 3', time: 'около 6 минут на двоих',
