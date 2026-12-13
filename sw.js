@@ -1,6 +1,6 @@
 // Офлайн-режим: сначала сеть (обновления приходят сразу), при её отсутствии — кеш.
 const PREFIX = 'sprechen-b1-';
-const CACHE = PREFIX + 'v21';
+const CACHE = PREFIX + 'v22';
 // Список сверяет tools/check-precache.mjs: в нём должны быть все файлы приложения
 const SHELL = ['./', 'app.css', 'app.js', 'assets/arbeit.jpg', 'assets/bahnhof.jpg', 'assets/feier.jpg', 'assets/handy.jpg', 'assets/kochen.jpg', 'assets/lernen.jpg', 'assets/markt.jpg', 'assets/park.jpg', 'assets/sport.jpg', 'assets/arzt.jpg', 'assets/bus.jpg', 'assets/essen.jpg', 'assets/kasse.jpg', 'assets/kurs.jpg', 'assets/spielplatz.jpg', 'assets/umzug.jpg', 'icon-192.png', 'icon-512.png', 'icon.svg', 'index.html', 'js/data/bild.js', 'js/data/bilder.js', 'js/data/index.js', 'js/data/phrases.js', 'js/data/plans.js', 'js/data/react.js', 'js/data/s01.js', 'js/data/s02.js', 'js/data/s03.js', 'js/data/s04.js', 'js/data/s05.js', 'js/data/s06.js', 'js/data/s07.js', 'js/data/s08.js', 'js/data/scenes.js', 'js/db.js', 'js/llm.js', 'js/speak.js', 'js/trainer.js', 'js/views.js', 'js/voice.js', 'js/voicein.js', 'manifest.webmanifest'];
 
