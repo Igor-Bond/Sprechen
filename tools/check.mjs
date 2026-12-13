@@ -3,6 +3,7 @@
 import { SETS, PLANS, BILDER } from '../js/data/index.js';
 import { SCENE_IDS, scene } from '../js/data/scenes.js';
 import { DRILLS, PROFILE } from '../js/data/phrases.js';
+import { SCHULE } from '../js/data/schule.js';
 import * as TR from '../js/trainer.js';
 import { existsSync, statSync } from 'node:fs';
 
@@ -229,6 +230,33 @@ for (const d of DRILLS) {
   for (const view of [TR.homeView(st, day, { canDictate: true }), TR.meView(), TR.cardView(TR.current(TR.startSession(st, day + 9), st), { phase: 'ask' }, TR.startSession(st, day + 9), { canDictate: true })])
     need(view.body.length > 50 && typeof view.bar === 'string', 'экран не собрался');
   console.log(`${err.length ? 'ОШИБКА' : 'ok    '} Расписание повторений`);
+  for (const e of err) console.log('   ✗ ' + e);
+  if (err.length) bad++;
+}
+{ // Schule: темы и упражнения
+  const err = [], ids = new Set(), all = new Set();
+  for (const t of SCHULE) {
+    if (!/^[a-z0-9]{1,5}$/.test(t.id || '') || ids.has(t.id)) err.push(`id темы: «${t.id}»`); ids.add(t.id);
+    if (!t.title || !t.ru || !Array.isArray(t.rule) || t.rule.length < 2 || !Array.isArray(t.ex) || t.ex.length < 2) err.push(`${t.id}: нет названия, правила или примеров`);
+    if (!Array.isArray(t.drills) || t.drills.length !== 8) { err.push(`${t.id}: упражнений должно быть восемь`); continue; }
+    for (const [cue, de, ...alt] of t.drills) {
+      if (!cue || !/[а-я]/i.test(cue)) err.push(`${t.id}: задание без русского текста — «${de}»`);
+      for (const v of [de, ...alt]) {
+        if (!v || /\d|[а-яё]/i.test(v) || count(v) > 14 || !/[.?!]$/.test(v)) err.push(`${t.id}: «${v}» — цифры, кириллица, длиннее 14 слов или без точки`);
+        for (const [re, msg] of TTS_BAD) if (re.test(v || '')) err.push(`${t.id}: ${msg} — «${v}»`);
+      }
+      if (all.has(de)) err.push(`${t.id}: повтор «${de}»`); all.add(de);
+      const p = TR.phrase(`G${t.id}.${TR.schoolKey(de)}`);
+      if (!p || !TR.judge(p, de).ok || alt.some(a => !TR.judge(p, a).ok)) err.push(`${t.id}: «${de}» не засчитывается`);
+    }
+  }
+  const st = { fl: TR.errLog([{ bad: 'weil es ist billig', de: 'Weil es billig ist.', t: 'nv' }, { bad: 'weil es ist billig', de: 'Weil es billig ist.', t: 'nv' }, { bad: 'ich gut', de: 'Ich bin gut.', t: 'zzz' }, { bad: 'es ist gut', de: 'Ja, es ist gut.', t: 'nv' }], []).log };
+  if (st.fl.length !== 2 || st.fl.filter(e => e.t === 'nv').length !== 1 || st.fl.filter(e => e.t === 'x').length !== 1) err.push('журнал ошибок: повтор и неизменённая фраза не должны считаться, неизвестная тема — «другое»');
+  const S = TR.schoolStats(st, TR.today());
+  if (S.length !== SCHULE.length || S.find(t => t.id === 'nv').n !== 1) err.push('счёт ошибок по темам');
+  if (TR.plan({}, TR.today()).keys.some(k => k.startsWith('G')) || TR.stats({}, TR.today()).blocks.some(b => b.id.startsWith('G'))) err.push('упражнения школы не должны попадать в общий тренажёр');
+  if (TR.plan({}, TR.today(), 'Gnv').keys.length !== 6) err.push('в заход темы должно входить шесть новых упражнений');
+  console.log(`${err.length ? 'ОШИБКА' : 'ok    '} Schule: тем ${SCHULE.length}, упражнений ${all.size}`);
   for (const e of err) console.log('   ✗ ' + e);
   if (err.length) bad++;
 }

@@ -280,3 +280,11 @@ a { color: var(--accent); }
 .ex-opt b { display: block; color: var(--ink, inherit); font-size: 15.5px; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
 .btn-file { display: inline-flex; align-items: center; cursor: pointer; }
+.sc-rule ul { margin: 0; padding-left: 20px; }
+.sc-rule li { margin: 0 0 8px; line-height: 1.45; }
+.sc-ex { margin-top: 0; }
+.sc-ex .fe-i { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.sc-ex .fe-i:last-child { padding-bottom: 0; border-bottom: 0; }
+.sc-ex .fe-i s::before { content: '✗ '; text-decoration: none; display: inline-block; }
+.sc-ex .fe-i b::before { content: '✓ '; }
+.fe-th { margin: 12px 0 0; color: var(--muted); font-size: 14px; }

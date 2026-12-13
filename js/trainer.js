@@ -5,6 +5,7 @@
 // st.fe = [{ k, bad, de, why, at }] — ошибки из разборов ИИ: блок «Meine Fehler», в нём учится исправленное предложение.
 // st.own = { on, text, best } — свой текст рассказа о себе: если он включён, блок «sich vorstellen» заменяется блоком из его предложений.
 import { DRILLS, PROFILE } from './data/phrases.js';
+import { SCHULE } from './data/schule.js';
 
 export { DRILLS, PROFILE };
 const IV = [0, 1, 3, 7, 14, 30];
@@ -51,7 +52,9 @@ function rebuild() {
   index();
 }
 export let ALL = [];
-function index() { ALL = LIST.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it }))); byKey = new Map(ALL.map(x => [x.key, x])); }
+let SCH = [], SCHALL = [];
+function index() { ALL = LIST.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it }))); byKey = new Map([...ALL, ...SCHALL].map(x => [x.key, x])); }
+const poolOf = blockId => (String(blockId || '').startsWith('G') ? SCHALL : ALL).filter(x => !blockId || x.d.id === blockId);
 index();
 // Фраза целиком: подсказка, образец, все принятые формулировки, несколько из них для показа, ступени
 export function phrase(key, me) {
@@ -171,6 +174,32 @@ export function setOwn(own) {
   rebuild();
 }
 export const ownOn = () => ownItems.length > 0;
+// Schule: у каждой темы свой блок упражнений (id блока — «G» + id темы). Ступени и расписание те же, что у фраз.
+SCH = SCHULE.map(t => ({ id: 'G' + t.id, title: t.title, ru: t.ru, school: true, items: t.drills.map(([cue, de, ...alt]) => ({ k: hash(words(de).join(' ')), de, own: true, alt, cue })) }));
+SCHALL = SCH.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it })));
+index();
+const TOPICS = new Set(SCHULE.map(t => t.id));
+export const schoolKey = de => hash(words(de).join(' '));
+// Журнал ошибок по темам: одна и та же ошибка (та же фраза с тем же исправлением) считается один раз
+export const LOG_MAX = 150;
+export function errLog(list, log) {
+  const old = Array.isArray(log) ? log : [], seen = new Set(old.map(e => e.k)), add = [];
+  for (const e of list || []) {
+    const bad = ownClean(e.bad).replace(/\n/g, ' ').slice(0, 200), de = ownClean(e.de).replace(/\n/g, ' ').slice(0, 200), wb = words(bad).join(' '), wd = words(de).join(' '), k = hash(wb + '|' + wd);
+    if (!wb || !wd || (' ' + wd + ' ').includes(' ' + wb + ' ') || /ошибки нет|нет ошибки|верный пример|верно сказано/i.test(e.why || '') || seen.has(k)) continue;
+    seen.add(k); add.push({ k, t: TOPICS.has(e.t) ? e.t : 'x', bad, de, at: Date.now() });
+  }
+  return { log: [...add, ...old].slice(0, LOG_MAX), add };
+}
+// По каждой теме: сколько ошибок накоплено и как пройдены упражнения
+export function schoolStats(st, day) {
+  return SCH.map(d => {
+    const id = d.id.slice(1), mine = (st.fl || []).filter(e => e.t === id), b = { id, block: d.id, title: d.title, ru: d.ru, total: d.items.length, fresh: 0, learn: 0, due: 0, known: 0, n: mine.length, last: Math.max(0, ...mine.map(e => e.at || 0)) };
+    for (const it of d.items) { const k = kindOf(st.tr?.[`${d.id}.${it.k}`], day); if (k === 'new') b.fresh++; else if (k === 'learn') b.learn++; else { b.known++; if (k === 'due') b.due++; } }
+    return b;
+  });
+}
+
 // Ошибки из разборов ИИ. errNew отбирает годное для голосового тренажёра: целое немецкое предложение без цифр, отличное от сказанного.
 export const ERR_MAX = 40;
 export function errNew(list) {
@@ -213,7 +242,7 @@ export function stats(st, day) {
 }
 // Что войдёт в заход: всё к повторению и начатое, плюс до шести новых фраз из одного блока
 export function plan(st, day, blockId) {
-  const pool = ALL.filter(x => !blockId || x.d.id === blockId), of = k => pool.filter(x => kindOf(st.tr?.[x.key], day) === k);
+  const pool = poolOf(blockId), of = k => pool.filter(x => kindOf(st.tr?.[x.key], day) === k);
   const due = of('due').sort((a, b) => st.tr[a.key].due - st.tr[b.key].due), old = [...due, ...of('learn')].slice(0, MAX);
   const fresh = of('new'), first = fresh[0]?.d.id, add = fresh.filter(x => x.d.id === first).slice(0, NEW_PER);
   return { due: due.length, old: old.length, fresh: add.length, keys: [...old, ...add].map(x => x.key), rev: due.map(x => x.key) };
@@ -227,7 +256,7 @@ function newSession(st, day, blockId) {
   const p = plan(st, day, blockId);
   if (p.keys.length) return { queue: p.keys, total: p.keys.length, done: 0, errs: 0, free: false, rev: new Set(p.rev), bad: new Set(), day, block: blockId || '' };
   // в блоке на сегодня ничего нет — свободное повторение уже пройденных фраз, расписание не меняется
-  const keys = ALL.filter(x => (!blockId || x.d.id === blockId) && st.tr?.[x.key]?.b).map(x => x.key);
+  const keys = poolOf(blockId).filter(x => st.tr?.[x.key]?.b).map(x => x.key);
   return keys.length ? { queue: keys, total: keys.length, done: 0, errs: 0, free: true, rev: new Set(), bad: new Set(), day, block: blockId || '' } : null;
 }
 // сколько ответов осталось до конца захода, если дальше без ошибок
@@ -330,8 +359,9 @@ export function cardView(v, ui, sess, env) {
 export function doneView(sess, st, day) {
   const S = stats(st, day), more = plan(st, day, sess.block || undefined);
   let h = `<div class="tr-sum tr-end"><p class="tr-big">Заход окончен</p><p>${sess.free ? `Повторено: ${phr(sess.done)}.` : `Пройдено: ${phr(sess.done)}.`} ${sess.errs ? `Ошибок по пути: ${sess.errs}.` : 'Без ошибок.'}</p>`;
-  h += `<p class="muted">Всего пройдено ${S.known} из ${S.total}.${S.tomorrow ? ` Завтра на повторение придёт: ${S.tomorrow}.` : ''}</p></div>`;
-  const bar = (more.keys.length ? btn('more', more.fresh ? `Ещё ${phr(more.keys.length)}` : `Продолжить · ${phr(more.keys.length)}`, 'primary wide') : '') + btn('home', 'К списку блоков', more.keys.length ? '' : 'primary wide');
+  const G = String(sess.block || '').startsWith('G') ? schoolStats(st, day).find(t => t.block === sess.block) : null;
+  h += G ? `<p class="muted">В теме пройдено ${G.known} из ${G.total}. Пройденное вернётся на повторение по дням.</p></div>` : `<p class="muted">Всего пройдено ${S.known} из ${S.total}.${S.tomorrow ? ` Завтра на повторение придёт: ${S.tomorrow}.` : ''}</p></div>`;
+  const bar = (more.keys.length ? btn('more', more.fresh ? `Ещё ${phr(more.keys.length)}` : `Продолжить · ${phr(more.keys.length)}`, 'primary wide') : '') + btn('home', G ? 'К теме' : 'К списку блоков', more.keys.length ? '' : 'primary wide');
   return { body: h, bar, pos: '' };
 }
 

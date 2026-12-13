@@ -112,9 +112,11 @@ function sxDraw(keep = false) {
   if (X.scr === 'talk' && !X.tk) X.scr = 'task';
   if (X.scr === 'bild' && (!X.bd || !set)) X.scr = 'bsel';
   if (X.scr === 'react' && !X.rx) X.scr = 'hub';
+  if (X.scr === 'thema' && !SPR.topicOf(X.set)) X.scr = 'schule';
   if ((X.scr === 'task' || X.scr === 'exam' || X.scr === 'exdone') && !set || X.scr === 'exam' && !X.ex) X.scr = 'hub';
   const v = ({
     hub: () => SPR.hubView(c), ref: () => SPR.refView(), sets: () => SPR.setsView(c), task: () => SPR.taskView(set, X.part, c), voice: () => SPR.voiceView(c),
+    schule: () => SPR.schuleView(c), thema: () => SPR.themaView(X.set, c),
     bsel: () => SPR.bselView(c), bild: () => SPR.bildView(set, X.bd, c), react: () => SPR.reactView(X.rx, c),
     talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView({ ...c, nach: !!(S.key && V.canDictate) }), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
     home: () => ({ title: 'Phrasentrainer', ...TR.homeView(st, day, trEnv()) }), card: () => ({ title: 'Phrasentrainer', ...TR.cardView(X.cur, X.ui, X.sess, trEnv()) }),
@@ -384,10 +386,13 @@ async function importState(file) {
 }
 sxBody.addEventListener('change', e => { const inp = e.target.closest?.('[data-imp]'); if (inp?.files?.[0]) { importState(inp.files[0]); inp.value = ''; } });
 // Разбор ИИ пришёл: служебный блок с ошибками убирается из текста, новые ошибки показываются под разбором с кнопкой «В тренажёр»
+// найденные ошибки попадают в журнал школы — все, а не только те, что годятся для тренажёра
+function feNote(list) { const st0 = trSt(), r = TR.errLog(list, st0.fl); if (r.add.length) { st0.fl = r.log; trSave(); } return SPR.feThemes(list); }
 function feShow(out, res) {
   const E = SPR.feParse(res), have = new Set((trSt().fe || []).map(e => e.k));
   X.fe = TR.errNew(E.list).filter(e => !have.has(e.k));
-  if (out.isConnected) out.innerHTML = md(E.text) + SPR.feBox(X.fe);
+  const th = feNote(E.list);
+  if (out.isConnected) out.innerHTML = md(E.text) + SPR.feBox(X.fe) + th;
   return E.text;
 }
 function feAdd(el) {
@@ -574,7 +579,8 @@ async function exEval() {
     const F = SPR.feParse(res), E = SPR.evalParse(F.text, txt), have = new Set((trSt().fe || []).map(e => e.k));
     run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
     X.fe = TR.errNew(F.list).filter(e => !have.has(e.k));
-    if (out.isConnected) { sxBody.querySelector('.ex-lv')?.remove(); out.insertAdjacentHTML('beforebegin', SPR.lvHtml(E.lv)); out.innerHTML = md(E.text) + SPR.feBox(X.fe); }
+    const th = feNote(F.list);
+    if (out.isConnected) { sxBody.querySelector('.ex-lv')?.remove(); out.insertAdjacentHTML('beforebegin', SPR.lvHtml(E.lv)); out.innerHTML = md(E.text) + SPR.feBox(X.fe) + th; }
   } catch (err) {
     if (ctl.signal.aborted) return;
     if (out.isConnected) out.innerHTML = '';
@@ -801,6 +807,8 @@ function sxClick(el) {
   if (act === 'install') return install();
   if (act === 'sttest') return sttTest();
   if (act === 'go') sxGo(el.dataset.scr);
+  else if (act === 'thema') sxGo('thema', { set: el.dataset.id }, X.scr === 'thema' ? 'replace' : 'push');
+  else if (act === 'fldel') { const st0 = trSt(); st0.fl = (st0.fl || []).filter(e => e.k !== el.dataset.k); trSave(); sxDraw(true); }
   else if (act === 'hub') history.back();
   else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part }, X.scr === 'task' ? 'replace' : 'push');
   else if (act === 'exam') exStart(el.dataset.set);

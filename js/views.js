@@ -6,6 +6,7 @@ import { SETS, PLANS, BILDER, REDEMITTEL } from './data/index.js';
 import { scene } from './data/scenes.js';
 import { BILD, STEPS } from './data/bild.js';
 import { RTYPES, LINES } from './data/react.js';
+import { SCHULE } from './data/schule.js';
 import * as TR from './trainer.js';
 import * as V from './voicein.js';
 
@@ -107,6 +108,8 @@ export function hubView(ctx) {
   h += item('data-sx="go" data-scr="sets"', 'Aufgaben', 'Восемь наборов по три задания: рассказ о себе, фотография, совместное планирование. Запись, самопроверка, разбор ИИ, образец; в Teil 3 — разговор с партнёром-ИИ.', `сделано ${done} из ${all}`, Math.round(100 * done / all));
   h += item('data-sx="go" data-scr="bsel"', 'Bild beschreiben', 'Описание фотографии по шагам: слова к картинке, шесть шагов с началом фраз, проверка ИИ по тому, что на фото.', bilder ? `пройдено картинок: ${bilder} из ${PHOTO.length}` : 'ещё не проходили', Math.round(100 * bilder / SETS.length));
   h += item('data-sx="react"', 'Reagieren', 'Быстрая реакция для Teil 3: партнёр говорит реплику, вы сразу отвечаете заданным способом — согласиться, возразить, переспросить, договориться.', st0.rx?.n ? `пройдено раундов: ${st0.rx.n}${st0.rx.ms ? ` · до ответа в среднем ${sec1(st0.rx.ms)} с` : ''}` : 'ещё не проходили');
+  const fl = st0.fl || [], sch = TR.schoolStats(st0, ctx.day), schDone = sch.reduce((n, t) => n + t.known, 0), schAll = sch.reduce((n, t) => n + t.total, 0);
+  h += item('data-sx="go" data-scr="schule"', 'Schule', 'Короткие уроки по вашим ошибкам: правило, примеры и упражнения голосом. Ошибки собираются из всех разборов ИИ.', `${fl.length ? `ошибок накоплено: ${fl.length} · ` : ''}упражнения: ${schDone} из ${schAll}`, Math.round(100 * schDone / schAll));
   h += item('data-sx="go" data-scr="exsel"', 'Prüfung', 'Три части подряд, как на экзамене: вопросы задаёт голос, идёт время, ответы превращаются в текст.', exams ? `пройдено наборов: ${exams} из ${SETS.length}` : 'ещё не проходили');
   h += item('data-sx="go" data-scr="ref"', 'Redemittel und Ablauf', 'Как проходит экзамен и готовые фразы для каждой части.', 'справочник');
   h += item('data-sx="go" data-scr="voice"', 'Einstellungen', 'Голос и скорость речи, проверка звука, ключ ИИ для разбора ответов.', ctx.hasKey() ? 'ключ ИИ задан' : 'ключ ИИ не задан');
@@ -377,15 +380,39 @@ export function voiceView(ctx) {
 export const FE_TAIL = `
 
 После разбора, самой последней частью ответа, добавь служебный блок для тренажёра (ученик его не увидит). Первая строка блока: [[FEHLER]]. Дальше — до четырёх строк, по одной на самую важную грамматическую или лексическую ошибку ученика, строго в виде:
-как сказал ученик ||| правильное предложение целиком ||| почему, по-русски, до двенадцати слов
-Правила: слева — фраза ученика с ошибкой, как он её сказал (до 14 слов). В середине — то же предложение, полностью исправленное и естественное: от 4 до 14 слов, без цифр (числа пиши словами), без скобок, без вариантов через косую черту. Верные фразы ученика в блок не включай. Бери только настоящие ошибки ученика — не ошибки распознавания речи, не пунктуацию и не заглавные буквы. Разделитель — ровно три вертикальные черты. Пример строки: sie helfen mich oft ||| Meine Kollegen helfen mir oft. ||| helfen требует дательного падежа
+как сказал ученик ||| правильное предложение целиком ||| почему, по-русски, до двенадцати слов ||| КОД
+Правила: слева — фраза ученика с ошибкой, как он её сказал (до 14 слов). В середине — то же предложение, полностью исправленное и естественное: от 4 до 14 слов, без цифр (числа пиши словами), без скобок, без вариантов через косую черту. Верные фразы ученика в блок не включай. Бери только настоящие ошибки ученика — не ошибки распознавания речи, не пунктуацию и не заглавные буквы. Разделитель — ровно три вертикальные черты. КОД — тема ошибки, одно из: NV (глагол не в конце придаточного после weil, dass, wenn), V2 (глагол не на втором месте, например после deshalb или dann), DAT (дательный падеж), AKK (винительный падеж), PERF (Perfekt: haben или sein, причастие), MOD (модальный глагол и инфинитив в конце), TRENN (отделяемая приставка), KONJ (окончание или форма глагола), ART (артикль, род), PRAE (предлог), NEG (nicht или kein), WORT (не то слово), X (другое). Пример строки: sie helfen mich oft ||| Meine Kollegen helfen mir oft. ||| helfen требует дательного падежа ||| DAT
 Если таких ошибок нет, напиши одну строку [[FEHLER]].`;
 export function feParse(text) {
   const s = String(text || ''), i = s.indexOf('[[FEHLER'), list = [];
-  if (i >= 0) for (const line of s.slice(i).split('\n').slice(1)) { const [bad, de, why] = line.replace(/^[\s\-–•*\d.)]+/, '').split(/\s*\|{2,}\s*/).map(x => (x || '').replace(/\*\*/g, '').replace(/^[\s"„“«»]+|[\s"“”«»]+$/g, '')); if (bad && de) list.push({ bad, de, why: why || '' }); }
+  if (i >= 0) for (const line of s.slice(i).split('\n').slice(1)) { const [bad, de, why, t] = line.replace(/^[\s\-–•*\d.)]+/, '').split(/\s*\|{2,}\s*/).map(x => (x || '').replace(/\*\*/g, '').replace(/^[\s"„“«»]+|[\s"“”«»]+$/g, '')); if (bad && de) list.push({ bad, de, why: why || '', t: (t || '').match(/[A-Za-z0-9]{1,5}/)?.[0].toLowerCase() || 'x' }); }
   return { text: (i >= 0 ? s.slice(0, i) : s.replace(/\[{1,2}[A-Z]{0,6}$/, '')).trim(), list };
 }
 export const feBox = list => (list.length ? `<div class="fe-box"><p class="fe-t">Ошибки для тренажёра</p>${list.map(e => `<p class="fe-i"><s lang="de">${esc(e.bad)}</s><b lang="de">${esc(e.de)}</b>${e.why ? `<span>${esc(e.why)}</span>` : ''}</p>`).join('')}<p><button class="primary" data-sx="feadd">В тренажёр · ${list.length}</button></p><p class="muted">Исправленные предложения попадут в Phrasentrainer, в блок «Meine Fehler»: повторить за голосом, с пропусками, по памяти — и потом по дням.</p></div>` : '');
+// ---------- Schule: темы по ошибкам
+export const topicOf = id => SCHULE.find(t => t.id === id);
+// под разбором: к каким темам школы относятся найденные ошибки
+export const feThemes = list => { const ts = [...new Set((list || []).map(e => e.t))].map(topicOf).filter(Boolean); return ts.length ? `<p class="fe-th">Темы этих ошибок в Schule: ${ts.map(t => `<button class="link" data-sx="thema" data-id="${t.id}" lang="de">${esc(t.title)}</button>`).join(' · ')}</p>` : ''; };
+export function schuleView(ctx) {
+  const st0 = ctx.st('sp00'), S = TR.schoolStats(st0, ctx.day), weak = S.filter(t => t.n).sort((a, b) => b.n - a.n || b.last - a.last), rest = S.filter(t => !t.n), other = (st0.fl || []).filter(e => e.t === 'x').length;
+  const card = t => `<button class="tr-block" data-sx="thema" data-id="${t.id}"><b lang="de">${esc(t.title)}</b><span>${esc(t.ru)}</span><span class="tr-st">${t.n ? `ваших ошибок: ${t.n} · последняя ${dateRu(t.last)} · ` : ''}упражнения: ${t.known} из ${t.total}${t.due ? ` · повторить ${t.due}` : ''}</span><i class="prog"><i style="width:${Math.round(100 * t.known / t.total)}%"></i></i></button>`;
+  let h = '<p class="muted">Школа собирает ваши ошибки из всех разборов ИИ — в заданиях, описании фото, Reagieren и оценке прогона — и раскладывает их по темам. В каждой теме: короткое правило, примеры, ваши собственные ошибки и упражнения голосом.</p>';
+  if (weak.length) h += `<h2>Ваши слабые места</h2><div class="tr-blocks">${weak.map(card).join('')}</div>`;
+  else h += '<p class="tr-note">Ошибок пока не накоплено. Сделайте разбор ИИ в Aufgaben или Bild beschreiben либо оцените прогон в Prüfung — темы с вашими ошибками поднимутся наверх. Проходить темы можно и сейчас.</p>';
+  if (rest.length) h += `<h2>${weak.length ? 'Остальные темы' : 'Темы'}</h2><div class="tr-blocks">${rest.map(card).join('')}</div>`;
+  if (other) h += `<p class="muted">Ещё ${other} — ошибки вне этих тем; они есть в разборах.</p>`;
+  const top = weak.find(t => t.known < t.total || t.due);
+  return { title: 'Schule', body: h, bar: top ? `<button class="primary wide" data-sx="thema" data-id="${top.id}">Начать с главной темы</button>` : '', pos: '' };
+}
+export function themaView(id, ctx) {
+  const t = topicOf(id), st0 = ctx.st('sp00'), G = TR.schoolStats(st0, ctx.day).find(x => x.id === id), mine = (st0.fl || []).filter(e => e.t === id);
+  let h = `<p class="muted">${esc(t.ru)}</p><h2>Правило</h2><div class="sc-rule">${ctx.md(t.rule.map(r => '- ' + r).join('\n'))}</div>`;
+  h += `<h2>Примеры</h2><div class="fe-box sc-ex">${t.ex.map(([bad, ok]) => `<p class="fe-i"><s lang="de">${esc(bad)}</s><b lang="de">${esc(ok)}</b></p>`).join('')}</div>`;
+  if (mine.length) h += `<h2>Ваши ошибки на эту тему · ${mine.length}</h2><div class="fe-box sc-ex">${mine.slice(0, 12).map(e => `<p class="fe-i"><s lang="de">${esc(e.bad)}</s><b lang="de">${esc(e.de)}</b><span>${dateRu(e.at)} · <button class="link" data-sx="fldel" data-k="${e.k}">это не моя ошибка</button></span></p>`).join('')}</div>`;
+  h += `<h2>Упражнения</h2><p class="muted">Восемь заданий голосом: сначала вы повторяете верное предложение за голосом, потом говорите его по тексту с пропусками, потом — сами по заданию. Пройденное возвращается на повторение по дням. Пройдено ${G.known} из ${G.total}.</p>`;
+  const left = G.fresh + G.learn + G.due;
+  return { title: 'Schule', body: h, bar: `<button class="primary wide" data-tr="block" data-id="${G.block}">${left ? (G.known || G.learn ? 'Продолжить упражнения' : 'Начать упражнения') : 'Повторить упражнения'}</button>`, pos: '' };
+}
 export const AI_SYSTEM = level => `Ты — экзаменатор и преподаватель немецкого языка. Ты готовишь русскоязычного ученика (сейчас уровень ${level}) к устной части экзамена DTZ (Deutsch-Test für Zuwanderer, A2–B1). \
 Ученик прислал свой устный ответ, превращённый в текст распознаванием речи: знаки препинания, заглавные буквы и орфографию не оценивай, а явные ошибки распознавания (слово не к месту, похожее по звучанию) не считай ошибками ученика. \
 Отвечай по-русски, коротко и по делу, без вступлений и прощаний. Немецкие слова и примеры выделяй **жирным**. Используй короткие абзацы и маркированные списки, без таблиц.`;
