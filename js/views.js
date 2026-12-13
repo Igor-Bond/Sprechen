@@ -238,9 +238,14 @@ export function nachClean(t) {
   const q = String(t || '').split('\n').map(s => s.replace(/^[\s"„“»«*\-–]+|[\s"“”»«*]+$/g, '').replace(/^(Prüferin|Frage|Nachfrage):\s*/i, '')).find(s => s.endsWith('?')) || '';
   return q.length >= 12 && q.length <= 200 && !/[а-яё]/i.test(q) ? q : '';
 }
+// сколько секунд даётся на ответ в прогоне со строгим временем: рассказ — полторы-две минуты, вопрос — 45 секунд, планирование — шесть минут
+export const EX_TALK_SEC = 360;
+export function exLimit(set, ex) { const [part, say] = examSteps(set, ex.nf)[ex.i]; return say === INTRO[part] ? (part === 't1' ? 90 : 120) : 45; }
 export function exselView(ctx) {
   let h = `<p class="muted">Прогон как на экзамене: три части подряд, без подготовки и без образца перед глазами. Вопрос задаёт голос, вы отвечаете и нажимаете «Weiter». ${ctx.nach ? 'В первой и второй части после известных вопросов экзаменатор задаёт ещё один — по тому, что вы сказали сами: его нельзя подготовить заранее. ' : ''}${V.canDictate ? 'Ответы распознаются и после прогона попадают в задания набора — там их можно разобрать с ИИ.' : 'Распознавание речи в этом браузере недоступно: прогон идёт по времени, без текста ответов.'} ${ctx.hasKey() && V.canDictate ? 'В третьей части вам отвечает партнёр-ИИ.' : 'Третья часть идёт без партнёра: для него нужны ключ ИИ и распознавание речи.'} На экзамене устная часть длится около 16 минут на двоих; одному хватит 8–10 минут.</p><div class="tr-blocks">`;
-  const mix = ctx.st('sp00').mix;
+  const mix = ctx.st('sp00').mix, O = ctx.st('sp00').exo || {};
+  const opt = (k, title, ru) => `<button class="ex-opt${O[k] ? ' on' : ''}" data-sx="exopt" data-k="${k}"><i>${O[k] ? '✓' : ''}</i><span><b>${title}</b>${ru}</span></button>`;
+  h += `<div class="ex-opts">${opt('hide', 'Вопрос только на слух', 'Текст вопроса скрыт, как на экзамене; его можно открыть кнопкой.')}${opt('limit', 'Строгое время', 'Рассказ — до полутора-двух минут, ответ на вопрос — до 45 секунд, планирование — до шести минут. Потом экзаменатор говорит «Danke, das reicht».')}</div>`;
   h += `<button class="tr-block ex-mix" data-sx="exmix"><b lang="de">Zufall</b><span>Случайный вариант: вопросы, фотография и задание на планирование берутся из разных наборов — как на экзамене, где сочетание заранее неизвестно.</span><span class="tr-st">${mix?.n ? `пройдено раз: ${mix.n} · ${dateRu(mix.at)} · ${clock(mix.sec)}` : 'ещё не проходили'}</span></button>`;
   for (const set of SETS) {
     const e = ctx.st(set.id).exam;
@@ -255,8 +260,9 @@ export function exselView(ctx) {
 export function examView(set, ex) {
   const steps = examSteps(set, ex.nf), [part, say0] = steps[ex.i], last = ex.i === steps.length - 1, nach = say0 === NACH, say = nach ? ex.nq?.[part] || '…' : say0;
   let h = `<p class="tr-step"><span class="tr-dots">${steps.map((_, k) => `<i class="${k < ex.i ? 'done' : k === ex.i ? 'on' : ''}"></i>`).join('')}</span><span>${PARTS[part].title}</span></p>`;
-  h += `<p class="tr-q" lang="de"><b>Prüferin:</b> ${esc(say)}</p>${taskHtml(set, part, true)}`;
-  h += `<p class="tr-hint">${ex.phase === 'think' ? 'Экзаменатор формулирует вопрос по вашему ответу…' : ex.phase === 'ask' ? (nach ? 'Этого вопроса нет в задании — слушайте внимательно…' : 'Слушайте вопрос…') : `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`}</p>`;
+  const hid = ex.hide && !ex.shown?.[ex.i] && ex.phase !== 'think';
+  h += `<p class="tr-q" lang="de"><b>Prüferin:</b> ${hid ? '<span class="muted" lang="ru">вопрос только на слух</span> <button class="link" data-sx="exshow" lang="ru">показать текст</button>' : esc(say)}</p>${taskHtml(set, part, true)}`;
+  h += `<p class="tr-hint">${ex.phase === 'think' ? 'Экзаменатор формулирует вопрос по вашему ответу…' : ex.phase === 'ask' ? (nach ? 'Этого вопроса нет в задании — слушайте внимательно…' : 'Слушайте вопрос…') : `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».${ex.limit ? ` На ответ — до ${exLimit(set, ex)} с.` : ''}`}</p>`;
   if (V.canDictate) h += `<p class="tr-heard live"><i>Ваш ответ</i><span class="tr-live">${esc(ex.live || '…')}</span></p>`;
   const bar = `<button data-sx="exnext" class="primary wide">${last ? 'Закончить' : 'Weiter →'}</button><button data-sx="exsay">▶ Вопрос ещё раз</button>`;
   return { title: `Prüfung · ${set.title}`, body: `<div class="tr-card sx-exam">${h}</div>`, bar, pos: clock(ex.sec || 0) };
@@ -282,12 +288,21 @@ const paceHtml = P => `<div class="ex-pace"><p><b>${P.wpm}</b><span>слов в 
 // ---------- оценка прогона по критериям DTZ. Модель видит только текст, поэтому произношение и беглость не оцениваются — об этом сказано на экране.
 const LV = { B1: 'B1', A2: 'A2', A1: 'ниже A2' };
 export const lvName = v => LV[v] || '';
-const lvHtml = lv => (lv?.all ? `<p class="ex-lv"><b class="lv-${lv.all}">Итог · ${LV[lv.all]}</b>${[['t1', 'Teil 1'], ['t2', 'Teil 2'], ['t3', 'Teil 3'], ['lang', 'Язык']].filter(([k]) => lv[k]).map(([k, n]) => `<span class="lv-${lv[k]}">${n} · ${LV[lv[k]]}</span>`).join('')}</p>` : '');
-// служебная строка в конце ответа: [[NIVEAU T1=B1 T2=A2 T3=B1 SPRACHE=A2 GESAMT=A2]]
-export function evalParse(text) {
-  const m = String(text || '').match(/\[\[NIVEAU([^\]]*)\]\]/), lv = {}, K = { T1: 't1', T2: 't2', T3: 't3', SPRACHE: 'lang', GESAMT: 'all' };
-  for (const [, k, v] of (m?.[1] || '').matchAll(/(T1|T2|T3|SPRACHE|GESAMT)\s*=\s*(B1|A2|A1)/g)) lv[K[k]] = v;
-  return { text: String(text || '').replace(/\[\[NIVEAU[^\]]*(\]\])?\s*$/, '').replace(/\[\[?N?I?V?E?A?U?$/, '').trim(), lv: lv.all ? lv : null };
+export const lvHtml = lv => (lv?.all ? `<p class="ex-lv"><b class="lv-${lv.all}">Итог · ${LV[lv.all]}${lv.score != null ? ` · ${String(lv.score).replace('.', ',')} из 3` : ''}</b>${[['t1', 'Teil 1'], ['t2', 'Teil 2'], ['t3', 'Teil 3'], ['lang', 'Язык']].filter(([k]) => lv[k]).map(([k, n]) => `<span class="lv-${lv[k]}">${n} · ${LV[lv[k]]}</span>`).join('')}</p>` : '');
+// Уровни считаются здесь, а не моделью: один и тот же набор баллов всегда даёт один и тот же уровень.
+// Короткая часть не может стоить больше, чем позволяет её объём; итог B1 — только если ни одна часть не ниже двух баллов.
+export function evalLevels(pts, txt = {}) {
+  const wc = p => String(txt[p] || '').split(/\s+/).filter(Boolean).length, cap = { t1: [8, 25], t2: [8, 25], t3: [5, 15] }, P = {};
+  for (const p of ORDER) P[p] = txt[p] === undefined ? pts[p] : Math.min(pts[p], wc(p) < cap[p][0] ? 1 : wc(p) < cap[p][1] ? 2 : 3);
+  const lang = (pts.w + pts.g + pts.v) / 3, score = (P.t1 + P.t2 + P.t3 + lang) / 4, L = v => (v >= 2.5 ? 'B1' : v >= 1.5 ? 'A2' : 'A1');
+  return { t1: L(P.t1), t2: L(P.t2), t3: L(P.t3), lang: L(lang), all: L(score) === 'B1' && Math.min(P.t1, P.t2, P.t3) < 2 ? 'A2' : L(score), score: Math.round(score * 10) / 10 };
+}
+// служебная строка в конце ответа: [[PUNKTE T1=3 T2=2 T3=2 W=2 G=2 V=3]]
+export function evalParse(text, txt) {
+  const s = String(text || ''), m = s.match(/\[\[PUNKTE([^\]]*)\]\]/), pts = {};
+  for (const [, k, v] of (m?.[1] || '').matchAll(/(T1|T2|T3|W|G|V)\s*=\s*([0-3])/g)) pts[k.toLowerCase()] = +v;
+  const full = ['t1', 't2', 't3', 'w', 'g', 'v'].every(k => pts[k] !== undefined);
+  return { text: s.replace(/\[\[PUNKTE[\s\S]*$/, '').replace(/\[{1,2}[A-Z]{0,6}$/, '').trim(), lv: full ? evalLevels(pts, txt) : null, pts: full ? pts : null };
 }
 // run: { txt: { t1, t2, t3 }, nq: { t1, t2 }, dlg, sec }
 export function evalPrompt(set, run) {
@@ -300,12 +315,10 @@ ${run.pace ? `Беглость измерена по записи: ${paceLine(ru
 1. Выполнение задания (Aufgabenbewältigung) — отдельно по каждой части. Teil 1: рассказал ли о себе по опорным словам и ответил ли на вопросы по существу. Teil 2: описал ли фотографию (кто, где, что делают) и рассказал ли о своём опыте. Teil 3: предлагал ли сам, реагировал ли на партнёра, обсудил ли пункты задания, подвёл ли итог.
 2. Язык — по всему прогону: словарь, грамматика, связность (союзы, придаточные).
 
-Уровни: B1, A2 или A1 (A1 здесь значит «ниже A2»).
-- B1: говорит связно, развёрнуто, с причинами и примерами, есть придаточные (weil, dass, wenn); ошибки есть, но не мешают понять.
-- A2: короткие простые предложения, ответы почти без развития, частые ошибки в базовой грамматике.
-- A1: отдельные слова, ответ не по заданию или почти ничего не сказано. Пустая часть — A1.
-Будь строгим и честным: не завышай. Очень короткий ответ не может быть B1, даже если он без ошибок.
-Каждый уровень — ровно одно значение, без «A2/B1». Итог считается по всем частям, а не по лучшей: он не выше уровня, который набран хотя бы в двух частях из трёх; если какая-то часть на A1, итог не может быть B1. Язык оценивай по всему прогону: если развёрнутая речь есть только в одной части, это A2.
+Поставь баллы — от 0 до 3 по каждому пункту, целым числом.
+За выполнение задания в каждой части (T1, T2, T3): 3 — задание выполнено полностью и развёрнуто, с причинами или примерами; 2 — выполнено в основном, но коротко, почти без развития; 1 — выполнено частично: обрывки, отдельные слова, ответ не на вопрос; 0 — ничего не сказано.
+За язык по всему прогону: W (словарь): 3 — слов хватает на все темы, есть точные слова; 2 — словарь простой, с повторами, но его хватает; 1 — слов не хватает, предложения не складываются; 0 — речи нет. G (грамматика): 3 — ошибки редки и не мешают, есть придаточные с глаголом в конце; 2 — простые предложения в основном верны, в сложных ошибки; 1 — ошибки в базовом: порядок слов, спряжение; 0 — речи нет. V (связность): 3 — предложения связаны (weil, dass, wenn, deshalb, aber); 2 — в основном und и aber; 1 — отдельные фразы без связи; 0 — речи нет.
+Суди по всему прогону, а не по лучшей части, и не завышай: очень короткий ответ не может получить 3, даже если он без ошибок.
 
 Teil 1. ${taskText(set, 't1')}
 ${run.nq?.t1 ? `Дополнительный вопрос экзаменатора: ${run.nq.t1}\n` : ''}Ответы ученика: ${t('t1')}
@@ -316,16 +329,15 @@ ${run.nq?.t2 ? `Дополнительный вопрос экзаменатор
 Teil 3. ${taskText(set, 't3')}
 ${run.dlg?.length && P ? `Разговор с партнёром (${P.name}, его реплики писал ИИ):\n${run.dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}` : `Реплики ученика: ${t('t3')}`}
 
-Ответь строго в таком виде, коротко:
-**Итог: уровень** — одна фраза, почему.
-- **Teil 1 — уровень.** Одна-две фразы.
-- **Teil 2 — уровень.** Одна-две фразы.
-- **Teil 3 — уровень.** Одна-две фразы.
-- **Язык — уровень.** Словарь, грамматика, связность: по короткой фразе, с одним-двумя примерами из ответов.${run.pace ? ' Отдельной фразой — о беглости: темп и паузы, с цифрами.' : ''}
+Ответь строго в таком виде, коротко. Уровни (A2, B1) в тексте не называй — их посчитает приложение по баллам:
+- **Teil 1.** Одна-две фразы: что получилось и чего не хватило.
+- **Teil 2.** Одна-две фразы.
+- **Teil 3.** Одна-две фразы.
+- **Язык.** Словарь, грамматика, связность: по короткой фразе, с одним-двумя примерами из ответов.${run.pace ? ' Отдельной фразой — о беглости: темп и паузы, с цифрами.' : ''}
 
 **Главное, что исправить:** одна вещь, которая сильнее всего поднимет оценку, и пример, как сказать лучше.
 
-Последней строкой, без пояснений: [[NIVEAU T1=… T2=… T3=… SPRACHE=… GESAMT=…]] — вместо точек B1, A2 или A1.`;
+Затем отдельной строкой, без пояснений: [[PUNKTE T1=… T2=… T3=… W=… G=… V=…]] — вместо точек числа от 0 до 3.`;
 }
 export function exdoneView(set, ctx) {
   const src = p => set.src?.[p] || set.id, sec = set.src ? ctx.st('sp00').mix?.sec : ctx.st(set.id).exam?.sec;
@@ -334,7 +346,7 @@ export function exdoneView(set, ctx) {
   const run = ctx.st('sp00').hist?.[0], mine = run?.id === set.id ? run : null;
   h += `<h2>Темп и паузы</h2>${mine?.pace ? paceHtml(mine.pace) : `<p class="muted">${V.engineName() === 'whisper' ? 'В этом прогоне речи было слишком мало, чтобы посчитать темп.' : 'Темп и паузы считаются только при распознавании через Whisper: добавьте ключ Groq в Einstellungen.'}</p>`}`;
   h += `<h2>Оценка по критериям DTZ</h2>${lvHtml(mine?.lv)}<div class="sp-ai ex-ev">${mine?.ev ? ctx.md(mine.ev) : ''}</div>`;
-  h += ctx.hasKey() ? `<p><button class="${mine?.ev ? '' : 'primary'}" data-sx="exeval">${mine?.ev ? 'Оценить заново' : 'Оценить прогон'}</button></p><p class="muted">ИИ ставит уровень за каждую часть и за язык и называет одну главную вещь, которую стоит исправить. Оценка приблизительная: она ставится по распознанному тексту, произношение в неё не входит, беглость учитывается только при распознавании через Whisper.</p>` : '<p class="muted">Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ».</p>';
+  h += ctx.hasKey() ? `<p><button class="${mine?.ev ? '' : 'primary'}" data-sx="exeval">${mine?.ev ? 'Оценить заново' : 'Оценить прогон'}</button></p><p class="muted">ИИ ставит баллы за каждую часть и за язык (словарь, грамматика, связность), уровень по ним считает приложение — поэтому одинаковые баллы всегда дают одинаковый уровень. Ещё он называет одну главную вещь, которую стоит исправить. Оценка приблизительная: она ставится по распознанному тексту, произношение в неё не входит, беглость учитывается только при распознавании через Whisper.</p>` : '<p class="muted">Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ».</p>';
   h += '<h2>Что дальше</h2><p class="muted">Откройте каждую часть: текст ответа уже там. Отметьте самопроверку, получите разбор ИИ и сравните с образцом.</p><div class="tr-blocks">';
   for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${esc(soloTitle(setOf(src(p))) || setOf(src(p)).title)}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
   return { title: `Prüfung · ${set.title}`, body: h + '</div>', bar: '<button class="primary wide" data-sx="hub">К разделу</button>', pos: '' };
@@ -354,7 +366,8 @@ export function voiceView(ctx) {
   h += `<p class="muted">${set.groq ? 'Сейчас работает Whisper: голос записывается, после ответа запись уходит на серверы Groq, и через секунду-две приходит текст. Пока вы говорите, текста на экране нет. В тренажёре распознаванию передаётся ожидаемая фраза — так оно реже ошибается в словах, но мелкую ошибку в окончании может и не заметить. Чтобы вернуться к распознаванию браузера, сотрите ключ.' : 'Без ключа работает распознавание браузера: текст виден сразу, но на телефоне оно теряет слова на паузах. С ключом Groq включается Whisper — он точнее и не тратит лимит ключа Gemini. Ключ: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">открыть console.groq.com/keys</a> → войти → «Create API Key» → скопировать ключ (начинается с gsk_) и вставить сюда.'} Ключ хранится только на этом устройстве.</p>`;
   h += '<p class="btns"><button data-sx="sttest">● Проверить распознавание</button></p><p class="tr-heard stt-out" lang="de"></p>';
   h += `<h2>Оформление</h2><div class="tr-form"><label>Тема<select data-set="theme">${THEMES.map(([id, name]) => `<option value="${id}"${id === set.theme ? ' selected' : ''}>${name}</option>`).join('')}</select></label></div>`;
-  h += '<p class="muted">Прогресс и настройки хранятся только на этом устройстве.</p>';
+  h += '<h2>Перенос прогресса</h2><p class="muted">Прогресс хранится только на этом устройстве. Чтобы перенести его на другое или сохранить копию, выгрузите его в файл и загрузите там. Ключи ИИ и Groq в файл не попадают.</p>';
+  h += '<p class="btns"><button data-sx="expo">Сохранить прогресс в файл</button><label class="btn-file">Загрузить из файла<input type="file" accept="application/json,.json" data-imp hidden></label></p>';
   h += `<h2>Установка</h2>${ctx.install() === 'done' ? '<p class="muted">Приложение установлено и открыто как отдельное.</p>' : '<p class="sx-inst"><button data-sx="install">⤓ Установить приложение</button><span class="muted">Если кнопка не открывает окно установки: меню браузера (⋮) → «Установить приложение» или «Добавить на главный экран».</span></p>'}`;
   return { title: 'Einstellungen', body: h, bar: '', pos: '' };
 }

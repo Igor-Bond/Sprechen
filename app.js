@@ -227,6 +227,11 @@ function rcListen() {
 // «Я сказал верно» в своём тексте: услышанный вариант запоминается за этим предложением (не больше трёх)
 function ownLearn() {
   const p = X.cur?.p, heard = X.ui.res?.heard, st = trSt();
+  if (p?.block.id === 'fe' && heard) { // своя ошибка: вариант, который вы подтвердили, дальше засчитывается сам
+    const e = (st.fe || []).find(x => x.k === p.key.slice(3));
+    if (e) { e.alt = [...(e.alt || []).filter(x => x !== heard), heard].slice(-3); TR.setErrs(st.fe); trSave(); }
+    return;
+  }
   if (!p || p.block.id !== 'mt' || !heard || !st.own) return;
   const list = (st.own.alt ||= {})[p.key.slice(3)] ||= [];
   if (!list.includes(heard)) { list.push(heard); if (list.length > 3) list.shift(); }
@@ -264,6 +269,12 @@ function trClick(el) {
     sxDraw(); trSpeak([['f1', p.de]]);
   } else if (act === 'yes') { if (X.ui.res.ask) trNext(true); else { ownLearn(); Object.assign(X.ui.res, { ok: true, self: true }); sxDraw(true); } }
   else if (act === 'no') trNext(false);
+  else if (act === 'fedel') { // ошибка убирается из блока вместе со своим расписанием
+    const key = X.cur.p.key;
+    st.fe = (st.fe || []).filter(e => e.k !== key.slice(3)); if (st.tr) delete st.tr[key];
+    X.sess.queue = X.sess.queue.filter(k => k !== key); X.sess.total = Math.max(X.sess.done, X.sess.total - 1);
+    TR.setErrs(st.fe); trSave(); trCard();
+  }
   else if (act === 'next') trNext(X.ui.res.ok);
 }
 // «Мои данные»: поле сохраняется сразу, список фраз под формой обновляется на месте
@@ -352,6 +363,26 @@ function spClick(el) {
     });
   } else if (act === 'ai') spAnalyse(vid, part, box);
 }
+// Перенос прогресса: всё, кроме настроек и ключей, уходит в файл и загружается из него
+async function exportState() {
+  await new Promise(r => setTimeout(r, 400)); // дождаться отложенной записи
+  const data = { app: 'sprechen-b1', v: 1, at: new Date().toISOString(), state: LES };
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.href = url; a.download = `sprechen-progress-${new Date().toISOString().slice(0, 10)}.json`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Файл с прогрессом сохранён в загрузки', 5000);
+}
+async function importState(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return toast('Это не файл прогресса: его не удалось прочитать', 6000); }
+  const ok = data?.app === 'sprechen-b1' && data.state && typeof data.state === 'object' && !Array.isArray(data.state) && Object.values(data.state).every(v => v && typeof v === 'object');
+  if (!ok) return toast('Это не файл прогресса Sprechen B1', 6000);
+  if (!confirm(`Заменить прогресс на этом устройстве прогрессом из файла от ${String(data.at || '').slice(0, 10) || 'неизвестной даты'}? Нынешний прогресс будет стёрт.`)) return;
+  dirty.clear(); LES = data.state;
+  await DB.put(data.state, 'state');
+  location.reload();
+}
+sxBody.addEventListener('change', e => { const inp = e.target.closest?.('[data-imp]'); if (inp?.files?.[0]) { importState(inp.files[0]); inp.value = ''; } });
 // Разбор ИИ пришёл: служебный блок с ошибками убирается из текста, новые ошибки показываются под разбором с кнопкой «В тренажёр»
 function feShow(out, res) {
   const E = SPR.feParse(res), have = new Set((trSt().fe || []).map(e => e.k));
@@ -402,6 +433,7 @@ const exSteps = () => SPR.examSteps(SPR.setOf(X.set), X.ex?.nf);
 // Уточняющий вопрос: ждём текст ответов этой части (Whisper отдаёт его с задержкой), просим ИИ задать один вопрос по сказанному.
 // Нет текста или ИИ молчит дольше восьми секунд — звучит запасной вопрос, прогон не останавливается.
 async function exThink() {
+  clearTimeout(exLim);
   const ex = X.ex, tok = ++ex.tok, part = exSteps()[ex.i][0], set = SPR.setOf(X.set), live = () => X.ex === ex && X.scr === 'exam' && ex.tok === tok;
   V.stopAll(true); ex.buf = ''; ex.heard = ''; ex.live = ''; ex.phase = 'think';
   sxDraw();
@@ -421,7 +453,8 @@ async function exThink() {
 function exAsk(fresh = true) {
   const ex = X.ex, [part0, say0] = exSteps()[ex.i];
   if (say0 === SPR.NACH && !ex.nq[part0]) return exThink();
-  const tok = ++ex.tok, say = say0 === SPR.NACH ? ex.nq[part0] : say0;
+  const tok = ++ex.tok, say = (ex.pre ? ex.pre + ' ' : '') + (say0 === SPR.NACH ? ex.nq[part0] : say0);
+  ex.pre = ''; clearTimeout(exLim);
   V.stopAll();
   if (fresh) ex.buf = '';
   ex.heard = ''; ex.phase = 'ask'; ex.live = ex.buf;
@@ -430,7 +463,9 @@ function exAsk(fresh = true) {
     if (X.ex !== ex || X.scr !== 'exam' || ex.tok !== tok) return;
     ex.phase = 'answer';
     const hint = sxBody.querySelector('.tr-hint'), last = ex.i === exSteps().length - 1;
-    if (hint) hint.textContent = `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`;
+    if (hint) hint.textContent = `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».${ex.limit ? ` На ответ — до ${SPR.exLimit(SPR.setOf(X.set), ex)} с.` : ''}`;
+    // строгое время: экзаменатор прерывает и идёт дальше
+    if (ex.limit) exLim = setTimeout(() => { if (X.ex !== ex || X.scr !== 'exam' || ex.tok !== tok) return; toast('Время на этот ответ вышло', 3000); ex.pre = 'Danke, das reicht.'; exNext(); }, SPR.exLimit(SPR.setOf(X.set), ex) * 1000);
     if (!V.canDictate) return;
     micWait();
     const part = exSteps()[ex.i][0];
@@ -455,13 +490,15 @@ function exAsk(fresh = true) {
   if (Sp.status() === 'none' || Sp.status() === 'off') listen(); else Sp.speak([['f1', say]], { rate: S.rate || 1 }).then(listen);
 }
 function exStart(setId) {
-  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [], pace: SPR.paceNew(), nf: !!(S.key && V.canDictate), nq: {}, nqAi: {} };
+  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [], pace: SPR.paceNew(), hide: !!trSt().exo?.hide, limit: !!trSt().exo?.limit, shown: {}, nf: !!(S.key && V.canDictate), nq: {}, nqAi: {} };
   sxGo('exam', { set: setId });
   const ex = X.ex;
   exClock(ex);
   exAsk();
 }
+let exLim = 0;
 function exNext() {
+  clearTimeout(exLim);
   const ex = X.ex, steps = exSteps(), part = steps[ex.i][0];
   V.stopAll(true); Sp.stop(); exKeep(ex); // текст нужен сразу: распознавание отдаёт всё услышанное, не дожидаясь сервера
   ex.txt[part] = `${ex.txt[part]} ${ex.buf}`.trim();
@@ -478,6 +515,9 @@ function exTalk() {
   sxGo('talk', { tk, part: 't3' }, 'none');
   exClock(ex);
   const go = () => { if (tkLive(tk) && tk.tok === 0) tkListen(); };
+  clearTimeout(exLim);
+  if (ex.limit) exLim = setTimeout(() => { if (X.ex !== ex || X.tk !== tk) return; toast('Время на планирование вышло', 4000); Sp.stop(); exFinish(); }, SPR.EX_TALK_SEC * 1000);
+  ex.pre = '';
   if (Sp.status() === 'none' || Sp.status() === 'off') go(); else Sp.speak([['f1', SPR.examSteps(set).at(-1)[1]]], { rate: S.rate || 1 }).then(go);
 }
 function exClock(ex) {
@@ -488,7 +528,7 @@ function exClock(ex) {
 async function exFinish() {
   const ex0 = X.ex;
   if (!ex0 || ex0.fin) return;
-  ex0.fin = true;
+  ex0.fin = true; clearTimeout(exLim);
   ex0.tok++; // Whisper: текст последнего ответа приходит уже после «Закончить» — так он попадёт в ответ, а не потеряется
   V.stopAll(true);
   // Whisper отдаёт текст не сразу: итог ждёт ответы, которые ещё распознаются (не дольше полуминуты)
@@ -529,11 +569,12 @@ async function exEval() {
   sxShow(out);
   try {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), fast: true, signal: ctl.signal,
-      user: SPR.evalPrompt(set, { txt, sec: run.sec, pace: run.pace, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }),
-      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(acc).text); } });
-    const E = SPR.evalParse(res);
+      user: SPR.evalPrompt(set, { txt, sec: run.sec, pace: run.pace, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }) + SPR.FE_TAIL,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(SPR.feParse(acc).text).text); } });
+    const F = SPR.feParse(res), E = SPR.evalParse(F.text, txt), have = new Set((trSt().fe || []).map(e => e.k));
     run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
-    if (X.scr === 'exdone') sxDraw(true);
+    X.fe = TR.errNew(F.list).filter(e => !have.has(e.k));
+    if (out.isConnected) { sxBody.querySelector('.ex-lv')?.remove(); out.insertAdjacentHTML('beforebegin', SPR.lvHtml(E.lv)); out.innerHTML = md(E.text) + SPR.feBox(X.fe); }
   } catch (err) {
     if (ctl.signal.aborted) return;
     if (out.isConnected) out.innerHTML = '';
@@ -768,6 +809,9 @@ function sxClick(el) {
   else if (act === 'exeval') exEval();
   else if (act === 'feadd') feAdd(el);
   else if (act === 'exsay') { if (X.ex.phase === 'think') return; exKeep(X.ex); exAsk(false); }
+  else if (act === 'exshow') { (X.ex.shown ||= {})[X.ex.i] = true; sxDraw(true); }
+  else if (act === 'exopt') { const st0 = trSt(); (st0.exo ||= {})[el.dataset.k] = !st0.exo[el.dataset.k]; trSave(); sxDraw(true); }
+  else if (act === 'expo') exportState();
   else if (act === 'reset') {
     if (!confirm(SPR.setOf(X.set).t1 ? 'Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?' : 'Стереть отметки, текст ответа и разбор этого задания?')) return;
     const keep = X.T.states[X.set]?.exam;
@@ -843,5 +887,10 @@ document.addEventListener('visibilitychange', async () => {
   history.replaceState({ v: 'sprechen', x: { scr: 'hub' } }, '');
   sxDraw();
   Sp.ready();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Новая версия скачивается целиком в фоне и включается сама: на главном экране страница перезагружается, в середине занятия — ждёт следующего открытия
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if (X?.scr === 'hub') location.reload(); else toast('Приложение обновилось: новая версия включится при следующем открытии', 6000); });
+    navigator.serviceWorker.register('sw.js').then(reg => setTimeout(() => reg.update().catch(() => {}), 60000)).catch(() => {});
+  }
 })();

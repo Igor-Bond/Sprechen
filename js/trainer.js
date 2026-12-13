@@ -183,7 +183,7 @@ export function errNew(list) {
   return out;
 }
 export function setErrs(list) {
-  errItems = (Array.isArray(list) ? list : []).filter(e => e?.k && e.de).slice(0, ERR_MAX).map(e => ({ k: e.k, de: e.de, own: true, alt: [], cue: `Вы сказали: «${e.bad}». Скажите правильно.${e.why ? ' Подсказка: ' + e.why : ''}` }));
+  errItems = (Array.isArray(list) ? list : []).filter(e => e?.k && e.de).slice(0, ERR_MAX).map(e => ({ k: e.k, de: e.de, own: true, alt: Array.isArray(e.alt) ? e.alt : [], cue: `Вы сказали: «${e.bad}». Скажите правильно.${e.why ? ' Подсказка: ' + e.why : ''}` }));
   rebuild();
 }
 
@@ -306,7 +306,8 @@ export function cardView(v, ui, sess, env) {
     const verdict = res.self ? 'Засчитано.' : res.ok ? 'Верно.' : res.retry ? '<span class="good">Теперь верно.</span>' : !res.heard ? (res.skip ? 'Посмотрите ответ и повторите его вслух.' : 'Ничего не распознано — скажите громче и ближе к микрофону.') : 'Пока не совпало: красным — слова, которых не было слышно.';
     h += `<p class="tr-res ${res.ok ? 'good' : 'bad'}">${verdict}</p>`;
     if (res.heard) h += `<p class="tr-heard"><i>Распознано</i>${esc(res.heard)}</p>`;
-    if (!res.ok && res.heard && !res.retry) h += `<p class="tr-self">Распознавание ошиблось? ${btn('yes', 'Я сказал верно')}${p.block.id === 'mt' ? '<span class="muted"> — такой вариант запомнится и дальше будет засчитываться.</span>' : ''}</p>`;
+    if (!res.ok && res.heard && !res.retry) h += `<p class="tr-self">Распознавание ошиблось? ${btn('yes', 'Я сказал верно')}${p.block.id === 'mt' || p.block.id === 'fe' ? '<span class="muted"> — такой вариант запомнится и дальше будет засчитываться.</span>' : ''}</p>`;
+    if (p.block.id === 'fe') h += `<p class="tr-self">Эта ошибка больше не нужна? ${btn('fedel', 'Убрать из тренажёра')}</p>`;
     const also = p.also.filter(x => x !== res.text);
     if (also.length) h += `<p class="tr-also"><i>Можно и так</i>${also.map(x => `<span lang="de">${esc(x)}</span>`).join('')}</p>`;
     if (!res.ok && !sess.free) h += `<p class="muted">Фраза вернётся через пару карточек${s ? ', на ступень ниже' : ''}.</p>`;
