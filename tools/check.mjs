@@ -1,6 +1,6 @@
 // Проверка содержания на формат: node tools/check.mjs
 // Наборы заданий (js/data/sNN.js), рисунки для Teil 2, фразы голосового тренажёра и его расписание повторений.
-import { SETS } from '../js/data/index.js';
+import { SETS, PLANS } from '../js/data/index.js';
 import { SCENE_IDS, scene } from '../js/data/scenes.js';
 import { DRILLS, PROFILE } from '../js/data/phrases.js';
 import * as TR from '../js/trainer.js';
@@ -54,6 +54,29 @@ for (const s of SETS) {
     }
   }
   console.log(`${err.length ? 'ОШИБКА' : 'ok    '} ${s.id} — ${s.title}`);
+  for (const e of err) console.log('   ✗ ' + e);
+  for (const w of warn) console.log('   ! ' + w);
+  if (err.length) bad++;
+}
+
+for (const s of PLANS) {
+  const err = [], warn = [], need = (ok, msg) => { if (!ok) err.push(msg); }, t = s.t3 || {};
+  need(/^p\d\d$/.test(s.id || '') && !ids.has(s.id), `id должен быть вида p03 и не повторяться: «${s.id}»`); ids.add(s.id);
+  const ok = Array.isArray(t.sample) && t.sample.every(l => Array.isArray(l) && /^[fm]\d$/.test(l[0]) && typeof l[1] === 'string' && l[1].trim().length > 3);
+  need(ok, 'sample должен быть списком [код f1/m1, текст]');
+  if (ok) {
+    const codes = [...new Set(t.sample.map(l => l[0]))], text = t.sample.map(l => l[1]).join(' ');
+    need(codes.length === 2, 'в образце должно быть два говорящих');
+    need(t.sample.every((l, i) => !i || l[0] !== t.sample[i - 1][0]), 'две реплики подряд у одного говорящего');
+    for (const [re, msg] of TTS_BAD) if (re.test(text)) warn.push(`${msg} — «${text.match(re)[0]}»`);
+    need(typeof t.title === 'string' && typeof t.task === 'string' && t.task.length > 40, 'нет title или task');
+    need(Array.isArray(t.points) && t.points.length === 5, 'должно быть пять пунктов');
+    need(t.who && codes.every(c => t.who[c]), 'нет имён говорящих (who)');
+    need(t.sample.length >= 10 && t.sample.length <= 14, `в диалоге ${t.sample.length} реплик, нужно 10–14`);
+    need(/\balso\b/i.test(t.sample.at(-1)[1]), 'последняя реплика должна подводить итог («Also …»)');
+    need(!SETS.some(x => x.t3.title === t.title), 'такое задание уже есть в наборах');
+  }
+  console.log(`${err.length ? 'ОШИБКА' : 'ok    '} ${s.id} — ${t.title}`);
   for (const e of err) console.log('   ✗ ' + e);
   for (const w of warn) console.log('   ! ' + w);
   if (err.length) bad++;

@@ -2,7 +2,7 @@
 // главный экран, тренажёр фраз (trainer.js), задания по наборам, прогон экзамена, справочник фраз и настройки.
 // Ключа с ответами здесь нет, поэтому проверка другая: запись и самопроверка по списку, образец ответа, а при наличии ключа ИИ — разбор текста.
 // Каждая функция …View возвращает { title, body, bar, pos }: заголовок, середину экрана, нижние кнопки и надпись справа в шапке.
-import { SETS, REDEMITTEL } from './data/index.js';
+import { SETS, PLANS, REDEMITTEL } from './data/index.js';
 import { scene } from './data/scenes.js';
 import { BILD, STEPS } from './data/bild.js';
 import { RTYPES, LINES } from './data/react.js';
@@ -12,15 +12,17 @@ import * as V from './voicein.js';
 export { SETS };
 // Случайный вариант прогона: «mix:s03-s07-s01» — Teil 1, 2 и 3 из разных наборов. Для экранов это обычный набор; src говорит, чьё каждое задание.
 export const MIX = 'mix:';
+const ALL = [...SETS, ...PLANS]; // PLANS — задания только с Teil 3
 export function setOf(id) {
-  if (!String(id).startsWith(MIX)) return SETS.find(s => s.id === id);
-  const src = Object.fromEntries(id.slice(MIX.length).split('-').map((s, i) => [ORDER[i], s])), part = p => SETS.find(s => s.id === src[p])?.[p];
+  if (!String(id).startsWith(MIX)) return ALL.find(s => s.id === id);
+  const src = Object.fromEntries(id.slice(MIX.length).split('-').map((s, i) => [ORDER[i], s])), part = p => ALL.find(s => s.id === src[p])?.[p];
   return ORDER.every(part) ? { id, title: 'Zufall', about: '', src, t1: part('t1'), t2: part('t2'), t3: part('t3') } : undefined;
 }
 export const srcOf = (id, part) => (String(id).startsWith(MIX) ? setOf(id)?.src[part] : id); // настоящий набор, которому принадлежит задание
 export function mixId() {
-  const ids = SETS.map(s => s.id).map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
-  return MIX + ids.slice(0, ORDER.length).join('-');
+  const mix = a => a.map(x => [Math.random(), x.id]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+  const [a, b] = mix(SETS), c = mix(ALL).find(id => id !== a && id !== b); // планирование — из наборов и из дополнительных заданий
+  return MIX + [a, b, c].join('-');
 }
 export const audioOf = (set, key) => set?.[key.split('.')[1]]?.sample; // ключ кнопки «Прослушать»: sp.t1 / sp.t2 / sp.t3
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -119,6 +121,8 @@ export function setsView(ctx) {
     h += `<div class="sx-set"><p class="sx-set-t"><b lang="de">${set.title}</b><span lang="de">${esc(set.about)}</span></p><p class="sx-parts">`;
     h += ORDER.map(p => `<button data-sx="task" data-set="${set.id}" data-part="${p}"${taskDone(st, p) ? ' class="done"' : ''}>${taskDone(st, p) ? '✓ ' : ''}${PARTS[p].short}</button>`).join('') + '</p></div>';
   }
+  h += '<h2>Weitere Planungsaufgaben · Teil 3</h2><p class="muted">Ещё восемь заданий на совместное планирование — для разговора с партнёром-ИИ. Они же попадают в случайный вариант прогона.</p><div class="sx-set"><p class="sx-parts sx-plans">';
+  h += PLANS.map(s => { const d = taskDone(ctx.st(s.id), 't3'); return `<button data-sx="task" data-set="${s.id}" data-part="t3" lang="de"${d ? ' class="done"' : ''}>${d ? '✓ ' : ''}${esc(s.t3.title)}</button>`; }).join('') + '</p></div>';
   return { title: 'Aufgaben', body: h, bar: '', pos: '' };
 }
 
@@ -137,10 +141,11 @@ export function taskView(set, part, ctx) {
   h += `<div class="sp-ai ai">${st.ai?.[part] ? ctx.md(st.ai[part]) : ''}</div>`;
   h += `<h2>4 · Образец</h2><div class="sp-sample">${st.show?.[part] ? sampleHtml(set, part) : '<p class="muted">Сначала ответьте сами, потом сравните.</p><p><button data-sp="sample">Показать образец</button></p>'}</div></div>`;
   const go = k => `<button data-sx="task" data-set="${set.id}" data-part="${ORDER[k]}">${k < i ? '← ' : ''}${PARTS[ORDER[k]].short}${k > i ? ' →' : ''}</button>`;
-  h += `<p class="btns sx-nav">${i > 0 ? go(i - 1) : ''}${i < ORDER.length - 1 ? go(i + 1) : ''}${Object.keys(st.chk || {}).length || Object.keys(st.txt || {}).length ? '<button data-sx="reset">Начать набор заново</button>' : ''}</p>`;
+  const solo = !set.t1; // дополнительное задание Teil 3: соседних частей у него нет
+  h += `<p class="btns sx-nav">${!solo && i > 0 ? go(i - 1) : ''}${!solo && i < ORDER.length - 1 ? go(i + 1) : ''}${Object.keys(st.chk || {}).length || Object.keys(st.txt || {}).length ? `<button data-sx="reset">${solo ? 'Начать задание заново' : 'Начать набор заново'}</button>` : ''}</p>`;
   const rec = V.canRecord ? '<button data-sp="rec" class="primary wide">● Записать ответ</button>' : '';
   const bar = rec + (V.canDictate ? `<button data-sp="dict"${rec ? '' : ' class="primary wide"'}>● Продиктовать</button>` : '') + '<button data-sp="ai">Разбор ИИ</button>';
-  return { title: `${set.title} · ${P.short}`, body: h, bar, pos: '' };
+  return { title: solo ? set.t3.title : `${set.title} · ${P.short}`, body: h, bar, pos: '' };
 }
 
 // ---------- Teil 3 с партнёром-ИИ: вы говорите, распознанная реплика уходит модели, её ответ читает голос
@@ -233,7 +238,7 @@ export function exdoneView(set, ctx) {
   const words = p => (ctx.st(src(p)).txt?.[p] || '').split(/\s+/).filter(Boolean).length;
   let h = `<div class="tr-sum tr-end"><p class="tr-big">Прогон окончен</p><p>${set.src ? 'Случайный вариант' : set.title} · время ${clock(sec || 0)}</p><p class="muted">На экзамене один кандидат говорит около 8 минут из шестнадцати.</p></div>`;
   h += '<h2>Что дальше</h2><p class="muted">Откройте каждую часть: текст ответа уже там. Отметьте самопроверку, получите разбор ИИ и сравните с образцом.</p><div class="tr-blocks">';
-  for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${setOf(src(p)).title}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
+  for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${setOf(src(p)).t1 ? setOf(src(p)).title : esc(set.t3.title)}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
   return { title: `Prüfung · ${set.title}`, body: h + '</div>', bar: '<button class="primary wide" data-sx="hub">К разделу</button>', pos: '' };
 }
 

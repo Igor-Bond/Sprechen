@@ -246,3 +246,5 @@ a { color: var(--accent); }
 .rx-u { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-radius: 8px; padding: 5px 9px; }
 
 .ex-mix { border-color: var(--accent); }
+.sx-plans { display: flex; flex-direction: column; gap: 6px; }
+.sx-plans button { text-align: left; }

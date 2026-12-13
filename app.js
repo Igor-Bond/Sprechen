@@ -703,7 +703,7 @@ function sxClick(el) {
   else if (act === 'exnext') exNext();
   else if (act === 'exsay') { exKeep(X.ex); exAsk(false); }
   else if (act === 'reset') {
-    if (!confirm('Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?')) return;
+    if (!confirm(SPR.setOf(X.set).t1 ? 'Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?' : 'Стереть отметки, текст ответа и разбор этого задания?')) return;
     const keep = X.T.states[X.set]?.exam;
     X.T.states[X.set] = { ans: {}, used: 0, ...(keep ? { exam: keep } : {}) }; X.T.save(X.set);
     sxDraw();
