@@ -177,7 +177,7 @@ export function errNew(list) {
   const out = [], seen = new Set();
   for (const e of list || []) {
     const bad = ownClean(e.bad).replace(/\n/g, ' '), de = ownClean(e.de).replace(/\n/g, ' '), why = ownClean(e.why).replace(/\n/g, ' ').slice(0, 160), w = words(de), k = hash(w.join(' '));
-    if (w.length < 3 || w.length > 18 || /\d/.test(de) || /[а-яё]/i.test(de) || /[\/()]/.test(de) || !bad || words(bad).join(' ') === w.join(' ') || seen.has(k)) continue;
+    if (w.length < 3 || w.length > 18 || /\d/.test(de) || /[а-яё]/i.test(de) || /[\/()]/.test(de) || !bad || (' ' + w.join(' ') + ' ').includes(' ' + words(bad).join(' ') + ' ') || /ошибки нет|нет ошибки|верный пример|верно сказано/i.test(why) || seen.has(k)) continue; // «исправление», в котором фраза ученика стоит без изменений, — не исправление
     seen.add(k); out.push({ k, bad: bad.slice(0, 200), de, why });
   }
   return out;
