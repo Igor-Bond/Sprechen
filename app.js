@@ -116,7 +116,7 @@ function sxDraw(keep = false) {
   const v = ({
     hub: () => SPR.hubView(c), ref: () => SPR.refView(), sets: () => SPR.setsView(c), task: () => SPR.taskView(set, X.part, c), voice: () => SPR.voiceView(c),
     bsel: () => SPR.bselView(c), bild: () => SPR.bildView(set, X.bd, c), react: () => SPR.reactView(X.rx, c),
-    talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView(c), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
+    talk: () => SPR.talkView(set, X.tk), exsel: () => SPR.exselView({ ...c, nach: !!(S.key && V.canDictate) }), exam: () => SPR.examView(set, X.ex), exdone: () => SPR.exdoneView(set, c),
     home: () => ({ title: 'Phrasentrainer', ...TR.homeView(st, day, trEnv()) }), card: () => ({ title: 'Phrasentrainer', ...TR.cardView(X.cur, X.ui, X.sess, trEnv()) }),
     done: () => ({ title: 'Phrasentrainer', ...TR.doneView(X.sess, st, day) }), me: () => ({ title: 'Meine Daten', ...TR.meView(st.me, st.own) }), recite: () => ({ title: 'Mein Text', ...TR.reciteView(st.own, X.ui, trEnv()) }),
   })[X.scr]();
@@ -385,8 +385,30 @@ sxBody.addEventListener('input', debounce(e => {
 
 // --- Prüfung: голос задаёт вопрос, после него включается распознавание; «Weiter» переходит к следующему вопросу
 const exKeep = ex => { ex.buf = `${ex.buf} ${ex.heard}`.trim(); ex.heard = ''; };
+const exSteps = () => SPR.examSteps(SPR.setOf(X.set), X.ex?.nf);
+// Уточняющий вопрос: ждём текст ответов этой части (Whisper отдаёт его с задержкой), просим ИИ задать один вопрос по сказанному.
+// Нет текста или ИИ молчит дольше восьми секунд — звучит запасной вопрос, прогон не останавливается.
+async function exThink() {
+  const ex = X.ex, tok = ++ex.tok, part = exSteps()[ex.i][0], set = SPR.setOf(X.set), live = () => X.ex === ex && X.scr === 'exam' && ex.tok === tok;
+  V.stopAll(true); ex.buf = ''; ex.heard = ''; ex.live = ''; ex.phase = 'think';
+  sxDraw();
+  if (ex.pending.length) await Promise.race([Promise.all(ex.pending), new Promise(r => setTimeout(r, 8000))]);
+  if (!live()) return;
+  let q = '';
+  if (ex.txt[part].split(/\s+/).filter(Boolean).length >= 5) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    try { q = SPR.nachClean(await explain({ key: S.key, model: S.model, sys: SPR.NACH_SYSTEM, user: SPR.nachPrompt(set, part, ex.txt[part]), fast: true, quick: true, onText: () => {}, signal: ctl.signal })); }
+    catch { /* запасной вопрос */ }
+    clearTimeout(t);
+  }
+  if (!live()) return;
+  ex.nq[part] = q || SPR.NACH_FALLBACK[part]; ex.nqAi[part] = !!q;
+  exAsk();
+}
 function exAsk(fresh = true) {
-  const ex = X.ex, tok = ++ex.tok, [, say] = SPR.examSteps(SPR.setOf(X.set))[ex.i];
+  const ex = X.ex, [part0, say0] = exSteps()[ex.i];
+  if (say0 === SPR.NACH && !ex.nq[part0]) return exThink();
+  const tok = ++ex.tok, say = say0 === SPR.NACH ? ex.nq[part0] : say0;
   V.stopAll();
   if (fresh) ex.buf = '';
   ex.heard = ''; ex.phase = 'ask'; ex.live = ex.buf;
@@ -394,11 +416,11 @@ function exAsk(fresh = true) {
   const listen = () => {
     if (X.ex !== ex || X.scr !== 'exam' || ex.tok !== tok) return;
     ex.phase = 'answer';
-    const hint = sxBody.querySelector('.tr-hint'), last = ex.i === SPR.examSteps(SPR.setOf(X.set)).length - 1;
+    const hint = sxBody.querySelector('.tr-hint'), last = ex.i === exSteps().length - 1;
     if (hint) hint.textContent = `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`;
     if (!V.canDictate) return;
     micWait();
-    const part = SPR.examSteps(SPR.setOf(X.set))[ex.i][0];
+    const part = exSteps()[ex.i][0];
     let got = false, late = '', done;
     ex.pending.push(new Promise(r => { done = r; }));
     V.dictate({
@@ -419,14 +441,14 @@ function exAsk(fresh = true) {
   if (Sp.status() === 'none' || Sp.status() === 'off') listen(); else Sp.speak([['f1', say]], { rate: S.rate || 1 }).then(listen);
 }
 function exStart(setId) {
-  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [] };
+  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [], nf: !!(S.key && V.canDictate), nq: {}, nqAi: {} };
   sxGo('exam', { set: setId });
   const ex = X.ex;
   exClock(ex);
   exAsk();
 }
 function exNext() {
-  const ex = X.ex, steps = SPR.examSteps(SPR.setOf(X.set)), part = steps[ex.i][0];
+  const ex = X.ex, steps = exSteps(), part = steps[ex.i][0];
   V.stopAll(true); Sp.stop(); exKeep(ex); // текст нужен сразу: распознавание отдаёт всё услышанное, не дожидаясь сервера
   ex.txt[part] = `${ex.txt[part]} ${ex.buf}`.trim();
   if (ex.i < steps.length - 1) {
@@ -466,7 +488,7 @@ async function exFinish() {
   if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) { stOf('t3').dlg = tk.log.slice(0, 60); stOf('t3').dlgT = 'norm'; } X.tk = null; }
   // Новый прогон заменяет ответы прежнего целиком: часть, где ничего не распознано, остаётся пустой, а не со старым текстом.
   // Без распознавания речи прогон идёт только по времени — тогда напечатанные раньше тексты не трогаем.
-  for (const p of SPR.ORDER) if (ex.txt[p] || V.canDictate) { const st = stOf(p); (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
+  for (const p of SPR.ORDER) if (ex.txt[p] || V.canDictate) { const st = stOf(p); (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; if (st.nq) delete st.nq[p]; if (ex.nq[p] && ex.txt[p]) (st.nq ||= {})[p] = ex.nq[p]; }
   if (V.canDictate && !ex.txt.t3) { delete stOf('t3').dlg; delete stOf('t3').dlgT; }
   // случайный вариант: ответы ложатся в задания своих наборов, а сам прогон считается отдельно
   if (mix) { const st0 = trSt(); st0.mix = { n: (st0.mix?.n || 0) + 1, at: Date.now(), sec: ex.sec }; X.T.save('sp00'); }
@@ -701,7 +723,7 @@ function sxClick(el) {
   else if (act === 'exam') exStart(el.dataset.set);
   else if (act === 'exmix') exStart(SPR.mixId());
   else if (act === 'exnext') exNext();
-  else if (act === 'exsay') { exKeep(X.ex); exAsk(false); }
+  else if (act === 'exsay') { if (X.ex.phase === 'think') return; exKeep(X.ex); exAsk(false); }
   else if (act === 'reset') {
     if (!confirm(SPR.setOf(X.set).t1 ? 'Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?' : 'Стереть отметки, текст ответа и разбор этого задания?')) return;
     const keep = X.T.states[X.set]?.exam;

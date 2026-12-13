@@ -139,7 +139,7 @@ export function taskView(set, part, ctx) {
   if (V.canRecord) h += `<p class="sp-audio${url ? ' has' : ''}"><audio controls${url ? ` src="${url}"` : ''}></audio></p>`;
   h += `<h2>2 · Самопроверка <span class="sp-n">${countText(st, part)}</span></h2><div class="chks">`;
   h += P.checks.map((c, k) => `<button class="chk${st.chk?.[`${part}.${k}`] ? ' on' : ''}" data-chk="${part}.${k}"><i>✓</i><span>${c}</span></button>`).join('') + '</div>';
-  h += `<h2>3 · Текст ответа и разбор</h2><textarea class="sp-text" rows="5" lang="de" spellcheck="false" placeholder="Ihre Antwort auf Deutsch — продиктуйте или напечатайте">${esc(st.txt?.[part] || '')}</textarea>`;
+  h += `<h2>3 · Текст ответа и разбор</h2>${st.nq?.[part] ? `<p class="muted sx-nq">Вопрос экзаменатора в прогоне: <span lang="de">${esc(st.nq[part])}</span></p>` : ''}<textarea class="sp-text" rows="5" lang="de" spellcheck="false" placeholder="Ihre Antwort auf Deutsch — продиктуйте или напечатайте">${esc(st.txt?.[part] || '')}</textarea>`;
   h += `<p class="muted">${V.canDictate ? 'Распознаванию нужен интернет; звук при этом обрабатывает сервис браузера. ' : 'Распознавание речи в этом браузере недоступно — текст можно напечатать. '}${ctx.hasKey() ? 'ИИ видит только текст: произношение и интонацию он не оценивает.' : 'Для разбора нужен ключ ИИ — он задаётся в настройках приложения.'}</p>`;
   if (part === 't3' && st.dlg?.length) h += `<details class="sx-dlg"><summary>Разговор с партнёром целиком</summary>${chatHtml(set, st.dlg)}</details>`;
   h += `<div class="sp-ai ai">${st.ai?.[part] ? ctx.md(st.ai[part]) : ''}</div>`;
@@ -216,9 +216,30 @@ const INTRO = {
   t3: 'Jetzt kommt Teil drei. Planen Sie bitte gemeinsam. Lesen Sie die Aufgabe und machen Sie Vorschläge zu allen Punkten.',
 };
 // шаги прогона: [часть, реплика экзаменатора]
-export const examSteps = set => [['t1', INTRO.t1], ...set.t1.ask.map(q => ['t1', q]), ['t2', INTRO.t2], ...set.t2.ask.map(q => ['t2', q]), ['t3', INTRO.t3]];
+// nf — с уточняющим вопросом: после двух известных вопросов экзаменатор (ИИ) задаёт ещё один, по тому, что кандидат сказал сам
+export const NACH = '\u0000nach';
+export const examSteps = (set, nf = false) => [['t1', INTRO.t1], ...set.t1.ask.map(q => ['t1', q]), ...(nf ? [['t1', NACH]] : []), ['t2', INTRO.t2], ...set.t2.ask.map(q => ['t2', q]), ...(nf ? [['t2', NACH]] : []), ['t3', INTRO.t3]];
+// запасной вопрос — если ответ не распознан или ИИ не ответил вовремя
+export const NACH_FALLBACK = { t1: 'Und was möchten Sie in den nächsten Jahren in Deutschland erreichen?', t2: 'Können Sie dazu noch ein Beispiel aus Ihrem Alltag erzählen?' };
+export const NACH_SYSTEM = `Du bist Prüferin in der mündlichen Prüfung DTZ (Deutsch-Test für Zuwanderer, Niveau A2–B1). Der Teilnehmer hat gerade gesprochen. Stell genau EINE Nachfrage auf Deutsch.
+Regeln:
+- Die Frage bezieht sich auf ein konkretes Detail, das der Teilnehmer selbst erwähnt, aber nicht erklärt hat (eine Person, ein Ort, eine Tätigkeit, ein Grund).
+- Frag nichts, was er schon beantwortet hat, und wiederhole keine der bereits gestellten Fragen.
+- Einfaches Deutsch auf Niveau A2–B1, höchstens 15 Wörter, eine offene Frage (keine Ja-Nein-Frage). Sieze den Teilnehmer.
+- Der Text stammt aus Spracherkennung und kann Fehler enthalten: Korrigiere und kommentiere nichts.
+- Antworte nur mit der Frage, ohne Anführungszeichen, ohne Einleitung.`;
+export const nachPrompt = (set, part, text) => `${part === 't1' ? 'Teil 1: Der Teilnehmer stellt sich vor.' : `Teil 2: Der Teilnehmer beschreibt ein Foto und spricht über eigene Erfahrungen. ${set.t2.topic}. Auf dem Foto: ${set.t2.pic}`}
+Bereits gestellte Fragen: ${set[part].ask.join(' ')}
+
+Antworten des Teilnehmers bis jetzt:
+${text}`;
+// из ответа модели берётся одна строка-вопрос; всё, что на вопрос не похоже, отбрасывается (тогда звучит запасной)
+export function nachClean(t) {
+  const q = String(t || '').split('\n').map(s => s.replace(/^[\s"„“»«*\-–]+|[\s"“”»«*]+$/g, '').replace(/^(Prüferin|Frage|Nachfrage):\s*/i, '')).find(s => s.endsWith('?')) || '';
+  return q.length >= 12 && q.length <= 200 && !/[а-яё]/i.test(q) ? q : '';
+}
 export function exselView(ctx) {
-  let h = `<p class="muted">Прогон как на экзамене: три части подряд, без подготовки и без образца перед глазами. Вопрос задаёт голос, вы отвечаете и нажимаете «Weiter». ${V.canDictate ? 'Ответы распознаются и после прогона попадают в задания набора — там их можно разобрать с ИИ.' : 'Распознавание речи в этом браузере недоступно: прогон идёт по времени, без текста ответов.'} ${ctx.hasKey() && V.canDictate ? 'В третьей части вам отвечает партнёр-ИИ.' : 'Третья часть идёт без партнёра: для него нужны ключ ИИ и распознавание речи.'} На экзамене устная часть длится около 16 минут на двоих; одному хватит 8–10 минут.</p><div class="tr-blocks">`;
+  let h = `<p class="muted">Прогон как на экзамене: три части подряд, без подготовки и без образца перед глазами. Вопрос задаёт голос, вы отвечаете и нажимаете «Weiter». ${ctx.nach ? 'В первой и второй части после известных вопросов экзаменатор задаёт ещё один — по тому, что вы сказали сами: его нельзя подготовить заранее. ' : ''}${V.canDictate ? 'Ответы распознаются и после прогона попадают в задания набора — там их можно разобрать с ИИ.' : 'Распознавание речи в этом браузере недоступно: прогон идёт по времени, без текста ответов.'} ${ctx.hasKey() && V.canDictate ? 'В третьей части вам отвечает партнёр-ИИ.' : 'Третья часть идёт без партнёра: для него нужны ключ ИИ и распознавание речи.'} На экзамене устная часть длится около 16 минут на двоих; одному хватит 8–10 минут.</p><div class="tr-blocks">`;
   const mix = ctx.st('sp00').mix;
   h += `<button class="tr-block ex-mix" data-sx="exmix"><b lang="de">Zufall</b><span>Случайный вариант: вопросы, фотография и задание на планирование берутся из разных наборов — как на экзамене, где сочетание заранее неизвестно.</span><span class="tr-st">${mix?.n ? `пройдено раз: ${mix.n} · ${dateRu(mix.at)} · ${clock(mix.sec)}` : 'ещё не проходили'}</span></button>`;
   for (const set of SETS) {
@@ -229,10 +250,10 @@ export function exselView(ctx) {
 }
 // ex: { i: номер шага, phase: 'ask' | 'answer', live, sec }
 export function examView(set, ex) {
-  const steps = examSteps(set), [part, say] = steps[ex.i], last = ex.i === steps.length - 1;
+  const steps = examSteps(set, ex.nf), [part, say0] = steps[ex.i], last = ex.i === steps.length - 1, nach = say0 === NACH, say = nach ? ex.nq?.[part] || '…' : say0;
   let h = `<p class="tr-step"><span class="tr-dots">${steps.map((_, k) => `<i class="${k < ex.i ? 'done' : k === ex.i ? 'on' : ''}"></i>`).join('')}</span><span>${PARTS[part].title}</span></p>`;
   h += `<p class="tr-q" lang="de"><b>Prüferin:</b> ${esc(say)}</p>${taskHtml(set, part, true)}`;
-  h += `<p class="tr-hint">${ex.phase === 'ask' ? 'Слушайте вопрос…' : `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`}</p>`;
+  h += `<p class="tr-hint">${ex.phase === 'think' ? 'Экзаменатор формулирует вопрос по вашему ответу…' : ex.phase === 'ask' ? (nach ? 'Этого вопроса нет в задании — слушайте внимательно…' : 'Слушайте вопрос…') : `Говорите. Закончили — нажмите «${last ? 'Закончить' : 'Weiter'}».`}</p>`;
   if (V.canDictate) h += `<p class="tr-heard live"><i>Ваш ответ</i><span class="tr-live">${esc(ex.live || '…')}</span></p>`;
   const bar = `<button data-sx="exnext" class="primary wide">${last ? 'Закончить' : 'Weiter →'}</button><button data-sx="exsay">▶ Вопрос ещё раз</button>`;
   return { title: `Prüfung · ${set.title}`, body: `<div class="tr-card sx-exam">${h}</div>`, bar, pos: clock(ex.sec || 0) };
