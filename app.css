@@ -261,3 +261,10 @@ a { color: var(--accent); }
 .ex-hist summary > span, .ex-hist > p > span { color: var(--muted); }
 .ex-hist i { margin-left: auto; }
 .ex-hist details > .sp-ai, .ex-hist details > .ex-lv { margin-top: 10px; }
+.fe-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.fe-box p { margin: 0 0 8px; }
+.fe-box p:last-child { margin-bottom: 0; }
+.fe-t { font-weight: 700; }
+.fe-i s, .fe-i b, .fe-i span { display: block; }
+.fe-i s { color: var(--muted); }
+.fe-i span { color: var(--muted); font-size: 13.5px; }

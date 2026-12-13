@@ -352,6 +352,20 @@ function spClick(el) {
     });
   } else if (act === 'ai') spAnalyse(vid, part, box);
 }
+// Разбор ИИ пришёл: служебный блок с ошибками убирается из текста, новые ошибки показываются под разбором с кнопкой «В тренажёр»
+function feShow(out, res) {
+  const E = SPR.feParse(res), have = new Set((trSt().fe || []).map(e => e.k));
+  X.fe = TR.errNew(E.list).filter(e => !have.has(e.k));
+  if (out.isConnected) out.innerHTML = md(E.text) + SPR.feBox(X.fe);
+  return E.text;
+}
+function feAdd(el) {
+  const st0 = trSt(), add = (X.fe || []).map(e => ({ ...e, at: Date.now() }));
+  if (!add.length) return;
+  st0.fe = [...add, ...(st0.fe || [])].slice(0, TR.ERR_MAX);
+  TR.setErrs(st0.fe); X.sess = null; X.fe = []; trSave();
+  const box = el.closest('.fe-box'); if (box) box.innerHTML = `<p class="muted">Добавлено в тренажёр: ${add.length}. Блок «Meine Fehler» в Phrasentrainer.</p>`;
+}
 async function spAnalyse(vid, part, box) {
   const T = X.T, st = T.st(vid), text = box.querySelector('.sp-text').value.trim(), out = box.querySelector('.sp-ai');
   if (text.split(/\s+/).length < 8) return toast('Сначала продиктуйте или напечатайте ответ — хотя бы пару предложений', 5000);
@@ -363,11 +377,10 @@ async function spAnalyse(vid, part, box) {
   sxShow(out);
   try {
     const res = await explain({
-      key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg, st.dlgT), signal: ctl.signal, fast: true,
-      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); },
+      key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg, st.dlgT) + SPR.FE_TAIL, signal: ctl.signal, fast: true,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); },
     });
-    (st.ai ||= {})[part] = res; (st.txt ||= {})[part] = text; T.save(vid);
-    if (out.isConnected) out.innerHTML = md(res);
+    (st.ai ||= {})[part] = feShow(out, res); (st.txt ||= {})[part] = text; T.save(vid);
   } catch (err) {
     if (ctl.signal.aborted) return;
     if (out.isConnected) out.innerHTML = st.ai?.[part] ? md(st.ai[part]) : '';
@@ -630,10 +643,9 @@ async function bdAnalyse() {
   out.innerHTML = '<p class="muted">Сверяю описание с фотографией…</p>';
   sxShow(out);
   try {
-    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.bildPrompt(set, bd.txt), fast: true, signal: ctl.signal,
-      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); } });
-    bd.ai = res;
-    if (out.isConnected) out.innerHTML = md(res);
+    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.bildPrompt(set, bd.txt) + SPR.FE_TAIL, fast: true, signal: ctl.signal,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); } });
+    bd.ai = feShow(out, res);
   } catch (err) {
     if (ctl.signal.aborted) return;
     if (out.isConnected) out.innerHTML = '';
@@ -696,10 +708,9 @@ async function rxAnalyse() {
   out.innerHTML = '<p class="muted">Проверяю ответы…</p>';
   sxShow(out);
   try {
-    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.rxPrompt(rx), fast: true, signal: ctl.signal,
-      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(acc); } });
-    rx.ai = res;
-    if (out.isConnected) out.innerHTML = md(res);
+    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.rxPrompt(rx) + SPR.FE_TAIL, fast: true, signal: ctl.signal,
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); } });
+    rx.ai = feShow(out, res);
   } catch (err) {
     if (ctl.signal.aborted) return;
     if (out.isConnected) out.innerHTML = '';
@@ -753,6 +764,7 @@ function sxClick(el) {
   else if (act === 'exmix') exStart(SPR.mixId());
   else if (act === 'exnext') exNext();
   else if (act === 'exeval') exEval();
+  else if (act === 'feadd') feAdd(el);
   else if (act === 'exsay') { if (X.ex.phase === 'think') return; exKeep(X.ex); exAsk(false); }
   else if (act === 'reset') {
     if (!confirm(SPR.setOf(X.set).t1 ? 'Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?' : 'Стереть отметки, текст ответа и разбор этого задания?')) return;
@@ -808,7 +820,7 @@ async function load() {
   S = { ...S, ...((await DB.get('settings')) || {}), ...setPending };
   applyTheme(); V.setEngine({ key: S.groq });
   if (!dirty.size) LES = (await DB.get('state')) || {};
-  TR.setOwn(LES.sp00?.own);
+  TR.setOwn(LES.sp00?.own); TR.setErrs(LES.sp00?.fe);
 }
 addEventListener('popstate', e => {
   if (!X) return;

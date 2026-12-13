@@ -2,6 +2,7 @@
 // Фраза проходит ступени: повторить за голосом → с пропусками → по памяти → в разговоре. Ошибка возвращает на ступень назад.
 // Пройденная фраза приходит на повторение через 1, 3, 7, 14 и 30 дней (ящики b = 1…5); ошибка на повторении сдвигает ящик назад.
 // Состояние в st (запись sp00): st.tr[«блок.ключ»] = { s: ступень, b: ящик, due: день повторения }, st.me — «Мои данные»,
+// st.fe = [{ k, bad, de, why, at }] — ошибки из разборов ИИ: блок «Meine Fehler», в нём учится исправленное предложение.
 // st.own = { on, text, best } — свой текст рассказа о себе: если он включён, блок «sich vorstellen» заменяется блоком из его предложений.
 import { DRILLS, PROFILE } from './data/phrases.js';
 
@@ -43,7 +44,12 @@ export function expand(p) {
 }
 
 // LIST — блоки тренажёра: готовые, а при своём тексте — блок «Mein Text» вместо «sich vorstellen». Меняет его setOwn().
-let LIST = DRILLS, byKey = new Map();
+let LIST = DRILLS, byKey = new Map(), ownItems = [], errItems = [];
+function rebuild() {
+  const base = ownItems.length ? [{ id: 'mt', title: 'Mein Text', ru: 'Ваш рассказ о себе — по предложениям', mine: true, items: ownItems }, ...DRILLS.filter(d => !d.mine)] : DRILLS;
+  LIST = errItems.length ? [{ id: 'fe', title: 'Meine Fehler', ru: 'Ваши ошибки из разборов ИИ — учится уже исправленное предложение.', items: errItems }, ...base] : base;
+  index();
+}
 export let ALL = [];
 function index() { ALL = LIST.flatMap(d => d.items.map(it => ({ key: `${d.id}.${it.k}`, d, it }))); byKey = new Map(ALL.map(x => [x.key, x])); }
 index();
@@ -161,10 +167,25 @@ export function setOwn(own) {
     const prev = parts[i - 1];
     return { k, de, own: true, alt: own.alt?.[k] || [], cue: `Предложение ${i + 1} из ${parts.length}${prev ? ` — после «${prev.length > 70 ? '…' + prev.slice(-60) : prev}»` : ' — начало рассказа'}. Первые слова: «${head(de)} …»` };
   });
-  LIST = items.length ? [{ id: 'mt', title: 'Mein Text', ru: 'Ваш рассказ о себе — по предложениям', mine: true, items }, ...DRILLS.filter(d => !d.mine)] : DRILLS;
-  index();
+  ownItems = items;
+  rebuild();
 }
-export const ownOn = () => LIST !== DRILLS;
+export const ownOn = () => ownItems.length > 0;
+// Ошибки из разборов ИИ. errNew отбирает годное для голосового тренажёра: целое немецкое предложение без цифр, отличное от сказанного.
+export const ERR_MAX = 40;
+export function errNew(list) {
+  const out = [], seen = new Set();
+  for (const e of list || []) {
+    const bad = ownClean(e.bad).replace(/\n/g, ' '), de = ownClean(e.de).replace(/\n/g, ' '), why = ownClean(e.why).replace(/\n/g, ' ').slice(0, 160), w = words(de), k = hash(w.join(' '));
+    if (w.length < 3 || w.length > 18 || /\d/.test(de) || /[а-яё]/i.test(de) || /[\/()]/.test(de) || !bad || words(bad).join(' ') === w.join(' ') || seen.has(k)) continue;
+    seen.add(k); out.push({ k, bad: bad.slice(0, 200), de, why });
+  }
+  return out;
+}
+export function setErrs(list) {
+  errItems = (Array.isArray(list) ? list : []).filter(e => e?.k && e.de).slice(0, ERR_MAX).map(e => ({ k: e.k, de: e.de, own: true, alt: [], cue: `Вы сказали: «${e.bad}». Скажите правильно.${e.why ? ' Подсказка: ' + e.why : ''}` }));
+  rebuild();
+}
 
 // Текст с пропусками: каждое второе слово и все длинные оставляют только первую букву
 export function gapText(de) {
