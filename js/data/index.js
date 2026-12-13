@@ -9,7 +9,8 @@ import s07 from './s07.js';
 import s08 from './s08.js';
 
 export const SETS = [s01, s02, s03, s04, s05, s06, s07, s08];
-export { PLANS } from './plans.js'; // дополнительные задания Teil 3 — без рассказа о себе и фотографии
+export { PLANS } from './plans.js';
+export { BILDER } from './bilder.js'; // дополнительные фотографии Teil 2 — без рассказа о себе и планирования // дополнительные задания Teil 3 — без рассказа о себе и фотографии
 
 const ru = t => `<p lang="ru" class="ru">${t}</p>`;
 const pair = (de, r) => `<p class="rm"><b>${de}</b><span lang="ru">${r}</span></p>`;

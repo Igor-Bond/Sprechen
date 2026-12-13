@@ -1,6 +1,6 @@
 // Проверка содержания на формат: node tools/check.mjs
 // Наборы заданий (js/data/sNN.js), рисунки для Teil 2, фразы голосового тренажёра и его расписание повторений.
-import { SETS, PLANS } from '../js/data/index.js';
+import { SETS, PLANS, BILDER } from '../js/data/index.js';
 import { SCENE_IDS, scene } from '../js/data/scenes.js';
 import { DRILLS, PROFILE } from '../js/data/phrases.js';
 import * as TR from '../js/trainer.js';
@@ -77,6 +77,35 @@ for (const s of PLANS) {
     need(!SETS.some(x => x.t3.title === t.title), 'такое задание уже есть в наборах');
   }
   console.log(`${err.length ? 'ОШИБКА' : 'ok    '} ${s.id} — ${t.title}`);
+  for (const e of err) console.log('   ✗ ' + e);
+  for (const w of warn) console.log('   ! ' + w);
+  if (err.length) bad++;
+}
+
+const imgs = new Set(SETS.map(s => s.t2.img));
+for (const s of BILDER) {
+  const err = [], warn = [], need = (ok, msg) => { if (!ok) err.push(msg); }, t = s.t2 || {}, B = s.bild || {};
+  need(/^b\d\d$/.test(s.id || '') && !ids.has(s.id), `id должен быть вида b03 и не повторяться: «${s.id}»`); ids.add(s.id);
+  const ok = Array.isArray(t.sample) && t.sample.length === 5 && t.sample.every(l => Array.isArray(l) && /^[fm]\d$/.test(l[0]) && typeof l[1] === 'string' && l[1].trim().length > 3);
+  need(ok, 'sample — рассказ, вопрос, ответ, вопрос, ответ (5 реплик)');
+  need(Array.isArray(t.ask) && t.ask.length === 2 && t.ask.every(q => typeof q === 'string' && q.trim().endsWith('?')), 'ask — два вопроса');
+  if (ok) {
+    const text = t.sample.map(l => l[1]).join(' ');
+    need(new Set(t.sample.map(l => l[0])).size === 2 && t.sample.every((l, i) => !i || l[0] !== t.sample[i - 1][0]), 'в образце два говорящих по очереди');
+    (t.ask || []).forEach((q, i) => need(t.sample[1 + 2 * i][1] === q, `вопрос ${i + 1} в образце не совпадает с ask`));
+    for (const [re, msg] of TTS_BAD) if (re.test(text)) warn.push(`${msg} — «${text.match(re)[0]}»`);
+    const first = count(t.sample[0][1]);
+    if (first < 55 || first > 110) warn.push(`первый рассказ — ${first} слов, обычно 70–90`);
+    for (const q of t.ask || []) { if (asks.has(q)) warn.push(`вопрос «${q}» уже есть в ${asks.get(q)}`); asks.set(q, s.id); }
+  }
+  const f = new URL('../assets/' + t.img, import.meta.url);
+  need(t.img && existsSync(f), `нет файла assets/${t.img}`); need(!imgs.has(t.img), `фото ${t.img} уже занято`); imgs.add(t.img);
+  if (t.img && existsSync(f) && statSync(f).size > 200000) warn.push(`фото ${t.img} больше 200 КБ`);
+  need(typeof t.topic === 'string' && t.topic.startsWith('Thema: '), 'topic должен начинаться с «Thema: »');
+  need(typeof t.pic === 'string' && t.pic.length > 60, 'нет описания фото pic (его получает ИИ)');
+  need(Array.isArray(B.words) && B.words.length >= 8 && B.words.every(w => Array.isArray(w) && w.length === 2 && w.every(x => typeof x === 'string' && x.trim())), 'bild.words — не меньше восьми пар [немецкий, русский]');
+  need(Array.isArray(B.ex) && B.ex.length === 6 && B.ex.every(x => typeof x === 'string' && x.trim().length > 10), 'bild.ex — пример на каждый из шести шагов');
+  console.log(`${err.length ? 'ОШИБКА' : 'ok    '} ${s.id} — ${t.topic}`);
   for (const e of err) console.log('   ✗ ' + e);
   for (const w of warn) console.log('   ! ' + w);
   if (err.length) bad++;

@@ -15,7 +15,7 @@
 
 ## Устройство
 
-Чистый JavaScript без сборки. `index.html`, `app.js` (экраны, микрофон, сохранение), `app.css`, `sw.js` (офлайн-кеш), `js/views.js` (разметка экранов), `js/trainer.js` (тренажёр: ступени, расписание, сверка с распознанной речью), `js/data/` (наборы s01–s08, фразы, справочник, `bild.js` — слова и примеры к фотографиям, `react.js` — реплики для тренировки реакций, `plans.js` — дополнительные задания Teil 3), `js/speak.js` и `js/voicein.js` (синтез и распознавание речи), `js/llm.js` (запросы к ИИ), `js/db.js` (хранилище), `assets/` (фотографии).
+Чистый JavaScript без сборки. `index.html`, `app.js` (экраны, микрофон, сохранение), `app.css`, `sw.js` (офлайн-кеш), `js/views.js` (разметка экранов), `js/trainer.js` (тренажёр: ступени, расписание, сверка с распознанной речью), `js/data/` (наборы s01–s08, фразы, справочник, `bild.js` — слова и примеры к фотографиям, `react.js` — реплики для тренировки реакций, `plans.js` — дополнительные задания Teil 3, `bilder.js` — дополнительные фотографии Teil 2), `js/speak.js` и `js/voicein.js` (синтез и распознавание речи), `js/llm.js` (запросы к ИИ), `js/db.js` (хранилище), `assets/` (фотографии).
 
 Адрес приложения: https://igor-bond.github.io/Sprechen/ (GitHub Pages из ветки `main`). Локально: `node serve.mjs` → http://localhost:5175.
 
@@ -23,4 +23,4 @@
 
 ## Материалы
 
-Тексты заданий написаны специально для этого приложения и не взяты из экзаменационных материалов. Фотографии для Teil 2 (`assets/`) взяты с [Pexels](https://www.pexels.com) по [лицензии Pexels](https://www.pexels.com/license/); авторы: Vanessa Loring (essen), Pavel Danilyuk (arzt), Jack Sparrow (kasse), Ayşegül Aytören (bus), olia danilevich (arbeit), RDNE Stock project (kurs), Nicola Barts (spielplatz), Blue Bird (umzug).
+Тексты заданий написаны специально для этого приложения и не взяты из экзаменационных материалов. Фотографии для Teil 2 (`assets/`) взяты с [Pexels](https://www.pexels.com) по [лицензии Pexels](https://www.pexels.com/license/); авторы: Vanessa Loring (essen), Pavel Danilyuk (arzt), Jack Sparrow (kasse), Ayşegül Aytören (bus), olia danilevich (arbeit), RDNE Stock project (kurs), Nicola Barts (spielplatz), Blue Bird (umzug), RDNE Stock project (kochen), Gustavo Fring (sport), Kampus Production (feier, handy), Saad Bin Hasan (bahnhof), Annushka Ahuja (lernen), @coldbeer (markt), N Sopyan (park).
