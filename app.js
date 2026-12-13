@@ -461,14 +461,17 @@ async function exFinish() {
     await Promise.race([Promise.all(ex0.pending), new Promise(r => setTimeout(r, 30000))]);
     if (X.ex !== ex0) return;
   }
-  const ex = X.ex, st = X.T.st(X.set), tk = X.scr === 'talk' ? X.tk : null;
+  const ex = X.ex, tk = X.scr === 'talk' ? X.tk : null, mix = X.set.startsWith(SPR.MIX), stOf = p => X.T.st(SPR.srcOf(X.set, p));
   ex.tok++; ex.sec = Math.round((Date.now() - ex.t0) / 1000);
-  if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) { st.dlg = tk.log.slice(0, 60); st.dlgT = 'norm'; } X.tk = null; }
+  if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) { stOf('t3').dlg = tk.log.slice(0, 60); stOf('t3').dlgT = 'norm'; } X.tk = null; }
   // Новый прогон заменяет ответы прежнего целиком: часть, где ничего не распознано, остаётся пустой, а не со старым текстом.
   // Без распознавания речи прогон идёт только по времени — тогда напечатанные раньше тексты не трогаем.
-  for (const p of SPR.ORDER) if (ex.txt[p] || V.canDictate) { (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
-  if (V.canDictate && !ex.txt.t3) { delete st.dlg; delete st.dlgT; }
-  st.exam = { at: Date.now(), sec: ex.sec }; X.T.save(X.set);
+  for (const p of SPR.ORDER) if (ex.txt[p] || V.canDictate) { const st = stOf(p); (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
+  if (V.canDictate && !ex.txt.t3) { delete stOf('t3').dlg; delete stOf('t3').dlgT; }
+  // случайный вариант: ответы ложатся в задания своих наборов, а сам прогон считается отдельно
+  if (mix) { const st0 = trSt(); st0.mix = { n: (st0.mix?.n || 0) + 1, at: Date.now(), sec: ex.sec }; X.T.save('sp00'); }
+  else stOf('t1').exam = { at: Date.now(), sec: ex.sec };
+  for (const id of new Set(SPR.ORDER.map(p => SPR.srcOf(X.set, p)))) X.T.save(id);
   X.ex = null;
   sxGo('exdone', {}, 'replace');
 }
@@ -530,10 +533,10 @@ async function tkReply() {
 // Конец разговора: ваши реплики становятся текстом ответа Teil 3, весь разговор сохраняется для разбора
 function tkSave(tk) {
   if (!tk.log.some(l => l.who === 'u')) return;
-  const st = X.T.st(X.set);
+  const id = SPR.srcOf(X.set, 't3'), st = X.T.st(id);
   (st.txt ||= {}).t3 = SPR.userLines(tk.log); st.dlg = tk.log.slice(0, 60); st.dlgT = tk.type || 'norm';
   if (st.ai) delete st.ai.t3;
-  X.T.save(X.set);
+  X.T.save(id);
 }
 const tkEnd = () => (X.tk?.exam ? exFinish() : history.back()); // в прогоне — к итогу; иначе назад, на экран задания Teil 3 (разговор сохранится по дороге)
 
@@ -696,6 +699,7 @@ function sxClick(el) {
   else if (act === 'hub') history.back();
   else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part }, X.scr === 'task' ? 'replace' : 'push');
   else if (act === 'exam') exStart(el.dataset.set);
+  else if (act === 'exmix') exStart(SPR.mixId());
   else if (act === 'exnext') exNext();
   else if (act === 'exsay') { exKeep(X.ex); exAsk(false); }
   else if (act === 'reset') {

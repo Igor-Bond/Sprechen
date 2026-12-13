@@ -244,3 +244,5 @@ a { color: var(--accent); }
 .rx-item p { margin: 0 0 3px; }
 .rx-item p[lang] { font-family: var(--font); font-size: 16.5px; line-height: 1.38; }
 .rx-u { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-radius: 8px; padding: 5px 9px; }
+
+.ex-mix { border-color: var(--accent); }

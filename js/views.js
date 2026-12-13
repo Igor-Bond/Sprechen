@@ -10,7 +10,18 @@ import * as TR from './trainer.js';
 import * as V from './voicein.js';
 
 export { SETS };
-export const setOf = id => SETS.find(s => s.id === id);
+// Случайный вариант прогона: «mix:s03-s07-s01» — Teil 1, 2 и 3 из разных наборов. Для экранов это обычный набор; src говорит, чьё каждое задание.
+export const MIX = 'mix:';
+export function setOf(id) {
+  if (!String(id).startsWith(MIX)) return SETS.find(s => s.id === id);
+  const src = Object.fromEntries(id.slice(MIX.length).split('-').map((s, i) => [ORDER[i], s])), part = p => SETS.find(s => s.id === src[p])?.[p];
+  return ORDER.every(part) ? { id, title: 'Zufall', about: '', src, t1: part('t1'), t2: part('t2'), t3: part('t3') } : undefined;
+}
+export const srcOf = (id, part) => (String(id).startsWith(MIX) ? setOf(id)?.src[part] : id); // настоящий набор, которому принадлежит задание
+export function mixId() {
+  const ids = SETS.map(s => s.id).map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
+  return MIX + ids.slice(0, ORDER.length).join('-');
+}
 export const audioOf = (set, key) => set?.[key.split('.')[1]]?.sample; // ключ кнопки «Прослушать»: sp.t1 / sp.t2 / sp.t3
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const clock = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -199,6 +210,8 @@ const INTRO = {
 export const examSteps = set => [['t1', INTRO.t1], ...set.t1.ask.map(q => ['t1', q]), ['t2', INTRO.t2], ...set.t2.ask.map(q => ['t2', q]), ['t3', INTRO.t3]];
 export function exselView(ctx) {
   let h = `<p class="muted">Прогон как на экзамене: три части подряд, без подготовки и без образца перед глазами. Вопрос задаёт голос, вы отвечаете и нажимаете «Weiter». ${V.canDictate ? 'Ответы распознаются и после прогона попадают в задания набора — там их можно разобрать с ИИ.' : 'Распознавание речи в этом браузере недоступно: прогон идёт по времени, без текста ответов.'} ${ctx.hasKey() && V.canDictate ? 'В третьей части вам отвечает партнёр-ИИ.' : 'Третья часть идёт без партнёра: для него нужны ключ ИИ и распознавание речи.'} На экзамене устная часть длится около 16 минут на двоих; одному хватит 8–10 минут.</p><div class="tr-blocks">`;
+  const mix = ctx.st('sp00').mix;
+  h += `<button class="tr-block ex-mix" data-sx="exmix"><b lang="de">Zufall</b><span>Случайный вариант: вопросы, фотография и задание на планирование берутся из разных наборов — как на экзамене, где сочетание заранее неизвестно.</span><span class="tr-st">${mix?.n ? `пройдено раз: ${mix.n} · ${dateRu(mix.at)} · ${clock(mix.sec)}` : 'ещё не проходили'}</span></button>`;
   for (const set of SETS) {
     const e = ctx.st(set.id).exam;
     h += `<button class="tr-block" data-sx="exam" data-set="${set.id}"><b lang="de">${set.title}</b><span lang="de">${esc(set.about)}</span><span class="tr-st">${e ? `пройден ${dateRu(e.at)} · ${clock(e.sec)}` : 'ещё не проходили'}</span></button>`;
@@ -216,10 +229,11 @@ export function examView(set, ex) {
   return { title: `Prüfung · ${set.title}`, body: `<div class="tr-card sx-exam">${h}</div>`, bar, pos: clock(ex.sec || 0) };
 }
 export function exdoneView(set, ctx) {
-  const st = ctx.st(set.id), words = p => (st.txt?.[p] || '').split(/\s+/).filter(Boolean).length;
-  let h = `<div class="tr-sum tr-end"><p class="tr-big">Прогон окончен</p><p>${set.title} · время ${clock(st.exam?.sec || 0)}</p><p class="muted">На экзамене один кандидат говорит около 8 минут из шестнадцати.</p></div>`;
+  const src = p => set.src?.[p] || set.id, sec = set.src ? ctx.st('sp00').mix?.sec : ctx.st(set.id).exam?.sec;
+  const words = p => (ctx.st(src(p)).txt?.[p] || '').split(/\s+/).filter(Boolean).length;
+  let h = `<div class="tr-sum tr-end"><p class="tr-big">Прогон окончен</p><p>${set.src ? 'Случайный вариант' : set.title} · время ${clock(sec || 0)}</p><p class="muted">На экзамене один кандидат говорит около 8 минут из шестнадцати.</p></div>`;
   h += '<h2>Что дальше</h2><p class="muted">Откройте каждую часть: текст ответа уже там. Отметьте самопроверку, получите разбор ИИ и сравните с образцом.</p><div class="tr-blocks">';
-  for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${set.id}" data-part="${p}"><b lang="de">${PARTS[p].title}</b><span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
+  for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${setOf(src(p)).title}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
   return { title: `Prüfung · ${set.title}`, body: h + '</div>', bar: '<button class="primary wide" data-sx="hub">К разделу</button>', pos: '' };
 }
 
