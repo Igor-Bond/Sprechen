@@ -453,6 +453,7 @@ async function exFinish() {
   const ex0 = X.ex;
   if (!ex0 || ex0.fin) return;
   ex0.fin = true;
+  ex0.tok++; // Whisper: текст последнего ответа приходит уже после «Закончить» — так он попадёт в ответ, а не потеряется
   V.stopAll(true);
   // Whisper отдаёт текст не сразу: итог ждёт ответы, которые ещё распознаются (не дольше полуминуты)
   if (V.engineName() === 'whisper' && ex0.pending.length) {
@@ -463,7 +464,10 @@ async function exFinish() {
   const ex = X.ex, st = X.T.st(X.set), tk = X.scr === 'talk' ? X.tk : null;
   ex.tok++; ex.sec = Math.round((Date.now() - ex.t0) / 1000);
   if (tk) { tk.tok++; ex.txt.t3 = SPR.userLines(tk.log); if (ex.txt.t3) { st.dlg = tk.log.slice(0, 60); st.dlgT = 'norm'; } X.tk = null; }
-  for (const p of SPR.ORDER) if (ex.txt[p]) { (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
+  // Новый прогон заменяет ответы прежнего целиком: часть, где ничего не распознано, остаётся пустой, а не со старым текстом.
+  // Без распознавания речи прогон идёт только по времени — тогда напечатанные раньше тексты не трогаем.
+  for (const p of SPR.ORDER) if (ex.txt[p] || V.canDictate) { (st.txt ||= {})[p] = ex.txt[p]; if (st.ai) delete st.ai[p]; }
+  if (V.canDictate && !ex.txt.t3) { delete st.dlg; delete st.dlgT; }
   st.exam = { at: Date.now(), sec: ex.sec }; X.T.save(X.set);
   X.ex = null;
   sxGo('exdone', {}, 'replace');
