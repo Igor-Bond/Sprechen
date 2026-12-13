@@ -246,7 +246,10 @@ export function exselView(ctx) {
     const e = ctx.st(set.id).exam;
     h += `<button class="tr-block" data-sx="exam" data-set="${set.id}"><b lang="de">${set.title}</b><span lang="de">${esc(set.about)}</span><span class="tr-st">${e ? `пройден ${dateRu(e.at)} · ${clock(e.sec)}` : 'ещё не проходили'}</span></button>`;
   }
-  return { title: 'Prüfung', body: h + '</div>', bar: '', pos: '' };
+  const hist = ctx.st('sp00').hist || [];
+  h += '</div>';
+  if (hist.length) h += `<h2>История прогонов</h2><div class="ex-hist">${hist.map(r => { const head = `<span>${dateRu(r.at)}</span><b lang="de">${esc(r.title)}</b><span>${clock(r.sec || 0)} · слов: ${r.w || 0}</span>${r.lv?.all ? `<i class="lv-${r.lv.all}">${LV[r.lv.all]}</i>` : '<i class="lv-no">без оценки</i>'}`; return r.ev ? `<details><summary>${head}</summary>${lvHtml(r.lv)}<div class="sp-ai">${ctx.md(r.ev)}</div></details>` : `<p>${head}</p>`; }).join('')}</div>`;
+  return { title: 'Prüfung', body: h, bar: '', pos: '' };
 }
 // ex: { i: номер шага, phase: 'ask' | 'answer', live, sec }
 export function examView(set, ex) {
@@ -258,10 +261,59 @@ export function examView(set, ex) {
   const bar = `<button data-sx="exnext" class="primary wide">${last ? 'Закончить' : 'Weiter →'}</button><button data-sx="exsay">▶ Вопрос ещё раз</button>`;
   return { title: `Prüfung · ${set.title}`, body: `<div class="tr-card sx-exam">${h}</div>`, bar, pos: clock(ex.sec || 0) };
 }
+// ---------- оценка прогона по критериям DTZ. Модель видит только текст, поэтому произношение и беглость не оцениваются — об этом сказано на экране.
+const LV = { B1: 'B1', A2: 'A2', A1: 'ниже A2' };
+export const lvName = v => LV[v] || '';
+const lvHtml = lv => (lv?.all ? `<p class="ex-lv"><b class="lv-${lv.all}">Итог · ${LV[lv.all]}</b>${[['t1', 'Teil 1'], ['t2', 'Teil 2'], ['t3', 'Teil 3'], ['lang', 'Язык']].filter(([k]) => lv[k]).map(([k, n]) => `<span class="lv-${lv[k]}">${n} · ${LV[lv[k]]}</span>`).join('')}</p>` : '');
+// служебная строка в конце ответа: [[NIVEAU T1=B1 T2=A2 T3=B1 SPRACHE=A2 GESAMT=A2]]
+export function evalParse(text) {
+  const m = String(text || '').match(/\[\[NIVEAU([^\]]*)\]\]/), lv = {}, K = { T1: 't1', T2: 't2', T3: 't3', SPRACHE: 'lang', GESAMT: 'all' };
+  for (const [, k, v] of (m?.[1] || '').matchAll(/(T1|T2|T3|SPRACHE|GESAMT)\s*=\s*(B1|A2|A1)/g)) lv[K[k]] = v;
+  return { text: String(text || '').replace(/\[\[NIVEAU[^\]]*(\]\])?\s*$/, '').replace(/\[\[?N?I?V?E?A?U?$/, '').trim(), lv: lv.all ? lv : null };
+}
+// run: { txt: { t1, t2, t3 }, nq: { t1, t2 }, dlg, sec }
+export function evalPrompt(set, run) {
+  const P = set.t3.who ? partnerOf(set) : null, t = p => run.txt[p] || '— (ничего не распознано)';
+  return `Это полный прогон устной части экзамена DTZ: три части подряд, без подготовки. Длился ${clock(run.sec || 0)} (на экзамене один кандидат говорит около 8 минут).
+Оцени прогон так, как это делают экзаменаторы, но только по тому, что видно в тексте. Произношение, интонацию и беглость по тексту оценить нельзя — не оценивай их.
+
+Что оценивать:
+1. Выполнение задания (Aufgabenbewältigung) — отдельно по каждой части. Teil 1: рассказал ли о себе по опорным словам и ответил ли на вопросы по существу. Teil 2: описал ли фотографию (кто, где, что делают) и рассказал ли о своём опыте. Teil 3: предлагал ли сам, реагировал ли на партнёра, обсудил ли пункты задания, подвёл ли итог.
+2. Язык — по всему прогону: словарь, грамматика, связность (союзы, придаточные).
+
+Уровни: B1, A2 или A1 (A1 здесь значит «ниже A2»).
+- B1: говорит связно, развёрнуто, с причинами и примерами, есть придаточные (weil, dass, wenn); ошибки есть, но не мешают понять.
+- A2: короткие простые предложения, ответы почти без развития, частые ошибки в базовой грамматике.
+- A1: отдельные слова, ответ не по заданию или почти ничего не сказано. Пустая часть — A1.
+Будь строгим и честным: не завышай. Очень короткий ответ не может быть B1, даже если он без ошибок.
+
+Teil 1. ${taskText(set, 't1')}
+${run.nq?.t1 ? `Дополнительный вопрос экзаменатора: ${run.nq.t1}\n` : ''}Ответы ученика: ${t('t1')}
+
+Teil 2. ${taskText(set, 't2')}
+${run.nq?.t2 ? `Дополнительный вопрос экзаменатора: ${run.nq.t2}\n` : ''}Ответы ученика: ${t('t2')}
+
+Teil 3. ${taskText(set, 't3')}
+${run.dlg?.length && P ? `Разговор с партнёром (${P.name}, его реплики писал ИИ):\n${run.dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}` : `Реплики ученика: ${t('t3')}`}
+
+Ответь строго в таком виде, коротко:
+**Итог: уровень** — одна фраза, почему.
+- **Teil 1 — уровень.** Одна-две фразы.
+- **Teil 2 — уровень.** Одна-две фразы.
+- **Teil 3 — уровень.** Одна-две фразы.
+- **Язык — уровень.** Словарь, грамматика, связность: по короткой фразе, с одним-двумя примерами из ответов.
+
+**Главное, что исправить:** одна вещь, которая сильнее всего поднимет оценку, и пример, как сказать лучше.
+
+Последней строкой, без пояснений: [[NIVEAU T1=… T2=… T3=… SPRACHE=… GESAMT=…]] — вместо точек B1, A2 или A1.`;
+}
 export function exdoneView(set, ctx) {
   const src = p => set.src?.[p] || set.id, sec = set.src ? ctx.st('sp00').mix?.sec : ctx.st(set.id).exam?.sec;
   const words = p => (ctx.st(src(p)).txt?.[p] || '').split(/\s+/).filter(Boolean).length;
   let h = `<div class="tr-sum tr-end"><p class="tr-big">Прогон окончен</p><p>${set.src ? 'Случайный вариант' : set.title} · время ${clock(sec || 0)}</p><p class="muted">На экзамене один кандидат говорит около 8 минут из шестнадцати.</p></div>`;
+  const run = ctx.st('sp00').hist?.[0], mine = run?.id === set.id ? run : null;
+  h += `<h2>Оценка по критериям DTZ</h2>${lvHtml(mine?.lv)}<div class="sp-ai ex-ev">${mine?.ev ? ctx.md(mine.ev) : ''}</div>`;
+  h += ctx.hasKey() ? `<p><button class="${mine?.ev ? '' : 'primary'}" data-sx="exeval">${mine?.ev ? 'Оценить заново' : 'Оценить прогон'}</button></p><p class="muted">ИИ ставит уровень за каждую часть и за язык и называет одну главную вещь, которую стоит исправить. Оценка приблизительная: она ставится по распознанному тексту, произношение и беглость в неё не входят.</p>` : '<p class="muted">Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ».</p>';
   h += '<h2>Что дальше</h2><p class="muted">Откройте каждую часть: текст ответа уже там. Отметьте самопроверку, получите разбор ИИ и сравните с образцом.</p><div class="tr-blocks">';
   for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${esc(soloTitle(setOf(src(p))) || setOf(src(p)).title)}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
   return { title: `Prüfung · ${set.title}`, body: h + '</div>', bar: '<button class="primary wide" data-sx="hub">К разделу</button>', pos: '' };

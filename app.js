@@ -494,8 +494,37 @@ async function exFinish() {
   if (mix) { const st0 = trSt(); st0.mix = { n: (st0.mix?.n || 0) + 1, at: Date.now(), sec: ex.sec }; X.T.save('sp00'); }
   else stOf('t1').exam = { at: Date.now(), sec: ex.sec };
   for (const id of new Set(SPR.ORDER.map(p => SPR.srcOf(X.set, p)))) X.T.save(id);
+  // история прогонов: последние двадцать, новый — первым; оценка ИИ дописывается в запись позже
+  { const st0 = trSt(), w = SPR.ORDER.reduce((n, p) => n + ex.txt[p].split(/\s+/).filter(Boolean).length, 0);
+    st0.hist = [{ at: Date.now(), sec: ex.sec, id: X.set, title: mix ? 'Zufall' : SPR.setOf(X.set).title, w }, ...(st0.hist || [])].slice(0, 20); X.T.save('sp00'); }
   X.ex = null;
   sxGo('exdone', {}, 'replace');
+}
+
+// Оценка прогона по критериям DTZ: тексты всех трёх частей уходят ИИ одним запросом, уровни и разбор сохраняются в записи истории
+async function exEval() {
+  const set = SPR.setOf(X.set), run = trSt().hist?.[0], out = sxBody.querySelector('.ex-ev'), stOf = p => X.T.st(SPR.srcOf(X.set, p));
+  if (!set || !out || run?.id !== X.set) return;
+  if (!S.key) return toast('Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ»', 6000);
+  const txt = Object.fromEntries(SPR.ORDER.map(p => [p, stOf(p).txt?.[p] || '']));
+  if (Object.values(txt).join(' ').split(/\s+/).filter(Boolean).length < 15) return toast('Оценивать нечего: в прогоне распознано слишком мало текста', 6000);
+  spAi?.abort();
+  const ctl = spAi = new AbortController();
+  let acc = '';
+  out.innerHTML = '<p class="muted">Оцениваю прогон…</p>';
+  sxShow(out);
+  try {
+    const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), fast: true, signal: ctl.signal,
+      user: SPR.evalPrompt(set, { txt, sec: run.sec, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }),
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(acc).text); } });
+    const E = SPR.evalParse(res);
+    run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
+    if (X.scr === 'exdone') sxDraw(true);
+  } catch (err) {
+    if (ctl.signal.aborted) return;
+    if (out.isConnected) out.innerHTML = '';
+    toast(err.message || 'ИИ не ответил', 7000);
+  }
 }
 
 // --- Teil 3 с партнёром-ИИ: слушаем реплику → модель отвечает за партнёра → голос читает ответ → снова слушаем
@@ -723,6 +752,7 @@ function sxClick(el) {
   else if (act === 'exam') exStart(el.dataset.set);
   else if (act === 'exmix') exStart(SPR.mixId());
   else if (act === 'exnext') exNext();
+  else if (act === 'exeval') exEval();
   else if (act === 'exsay') { if (X.ex.phase === 'think') return; exKeep(X.ex); exAsk(false); }
   else if (act === 'reset') {
     if (!confirm(SPR.setOf(X.set).t1 ? 'Стереть отметки, текст ответов и разбор всех трёх заданий этого набора?' : 'Стереть отметки, текст ответа и разбор этого задания?')) return;

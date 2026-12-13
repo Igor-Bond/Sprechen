@@ -248,3 +248,16 @@ a { color: var(--accent); }
 .ex-mix { border-color: var(--accent); }
 .sx-plans { display: flex; flex-direction: column; gap: 6px; }
 .sx-plans button { text-align: left; }
+.ex-lv { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.ex-lv b, .ex-lv span, .ex-hist i { border-radius: 999px; padding: 3px 10px; font-size: 13.5px; font-style: normal; border: 1px solid var(--line); white-space: nowrap; }
+.ex-lv b { font-size: 15px; }
+.lv-B1 { background: #2e9a57; border-color: #2e9a57 !important; color: #fff; }
+.lv-A2 { background: #c98a1b; border-color: #c98a1b !important; color: #fff; }
+.lv-A1 { background: #b3432f; border-color: #b3432f !important; color: #fff; }
+.lv-no { color: var(--muted); }
+.ex-hist > p, .ex-hist summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+.ex-hist summary { cursor: pointer; list-style: none; }
+.ex-hist summary::-webkit-details-marker { display: none; }
+.ex-hist summary > span, .ex-hist > p > span { color: var(--muted); }
+.ex-hist i { margin-left: auto; }
+.ex-hist details > .sp-ai, .ex-hist details > .ex-lv { margin-top: 10px; }
