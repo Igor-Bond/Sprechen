@@ -248,7 +248,7 @@ export function exselView(ctx) {
   }
   const hist = ctx.st('sp00').hist || [];
   h += '</div>';
-  if (hist.length) h += `<h2>История прогонов</h2><div class="ex-hist">${hist.map(r => { const head = `<span>${dateRu(r.at)}</span><b lang="de">${esc(r.title)}</b><span>${clock(r.sec || 0)} · слов: ${r.w || 0}</span>${r.lv?.all ? `<i class="lv-${r.lv.all}">${LV[r.lv.all]}</i>` : '<i class="lv-no">без оценки</i>'}`; return r.ev ? `<details><summary>${head}</summary>${lvHtml(r.lv)}<div class="sp-ai">${ctx.md(r.ev)}</div></details>` : `<p>${head}</p>`; }).join('')}</div>`;
+  if (hist.length) h += `<h2>История прогонов</h2><div class="ex-hist">${hist.map(r => { const head = `<span>${dateRu(r.at)}</span><b lang="de">${esc(r.title)}</b><span>${clock(r.sec || 0)} · слов: ${r.w || 0}${r.pace ? ` · ${r.pace.wpm} сл/мин` : ''}</span>${r.lv?.all ? `<i class="lv-${r.lv.all}">${LV[r.lv.all]}</i>` : '<i class="lv-no">без оценки</i>'}`; return r.ev ? `<details><summary>${head}</summary>${lvHtml(r.lv)}<div class="sp-ai">${ctx.md(r.ev)}</div></details>` : `<p>${head}</p>`; }).join('')}</div>`;
   return { title: 'Prüfung', body: h, bar: '', pos: '' };
 }
 // ex: { i: номер шага, phase: 'ask' | 'answer', live, sec }
@@ -261,6 +261,24 @@ export function examView(set, ex) {
   const bar = `<button data-sx="exnext" class="primary wide">${last ? 'Закончить' : 'Weiter →'}</button><button data-sx="exsay">▶ Вопрос ещё раз</button>`;
   return { title: `Prüfung · ${set.title}`, body: `<div class="tr-card sx-exam">${h}</div>`, bar, pos: clock(ex.sec || 0) };
 }
+// ---------- темп и паузы прогона. Считаются по времени слов, которое отдаёт Whisper; браузерное распознавание времени не даёт.
+export const paceNew = () => Object.fromEntries(ORDER.map(p => [p, { n: 0, span: 0, k: 0, first: 0, gaps: [] }]));
+export function paceAdd(acc, p) { if (!acc || !p) return; acc.n += p.n; acc.span += p.span; acc.k++; acc.first += p.first; acc.gaps.push(...p.gaps); }
+const wpm = (n, span) => (span >= 3 && n >= 4 ? Math.round(n / span * 60) : 0);
+// итог по прогону: { wpm, n, pauses, longest, first, parts: { t1: { wpm, pauses }, … } } или null, если речи с отметками времени почти не было
+export function paceSum(pace) {
+  const all = ORDER.map(p => pace?.[p]).filter(a => a?.k), n = all.reduce((s, a) => s + a.n, 0), span = all.reduce((s, a) => s + a.span, 0), gaps = all.flatMap(a => a.gaps), k = all.reduce((s, a) => s + a.k, 0);
+  if (n < 10 || !wpm(n, span)) return null;
+  return { wpm: wpm(n, span), n, pauses: gaps.length, longest: gaps.length ? Math.max(...gaps) : 0, first: Math.round(all.reduce((s, a) => s + a.first, 0) / k * 10) / 10,
+    parts: Object.fromEntries(ORDER.filter(p => pace[p]?.k).map(p => [p, { wpm: wpm(pace[p].n, pace[p].span), pauses: pace[p].gaps.length }])) };
+}
+
+const secRu = v => String(v).replace('.', ',');
+const paceWord = v => (v >= 100 ? 'быстро для экзамена — можно спокойнее' : v >= 70 ? 'хороший темп для B1' : v >= 50 ? 'медленно, но понятно' : 'очень медленно: много времени уходит на поиск слов');
+export const paceLine = P => `темп ${P.wpm} слов в минуту, пауз дольше ${secRu(2.5)} с: ${P.pauses}${P.pauses ? `, самая длинная ${secRu(P.longest)} с` : ''}, до первого слова в среднем ${secRu(P.first)} с`;
+const paceHtml = P => `<div class="ex-pace"><p><b>${P.wpm}</b><span>слов в минуту</span></p><p><b>${P.pauses}</b><span>${P.pauses ? `пауз дольше 2,5 с · самая длинная ${secRu(P.longest)} с` : 'пауз дольше 2,5 с'}</span></p><p><b>${secRu(P.first)} с</b><span>до первого слова</span></p></div>
+<p class="muted">${paceWord(P.wpm)[0].toUpperCase() + paceWord(P.wpm).slice(1)}. ${Object.entries(P.parts).filter(([, v]) => v.wpm).map(([p, v]) => `Teil ${p[1]}: ${v.wpm} сл/мин${v.pauses ? `, пауз ${v.pauses}` : ''}`).join(' · ')}.</p>
+<p class="muted">Ориентир для B1 — 70–100 слов в минуту. Темп считается от первого слова до последнего в каждом ответе, вместе с паузами. Короткая пауза на обдумывание нормальна; заметны паузы дольше двух-трёх секунд посреди ответа — их лучше заполнять фразой вроде «Einen Moment, bitte» или «Wie sagt man …».</p>`;
 // ---------- оценка прогона по критериям DTZ. Модель видит только текст, поэтому произношение и беглость не оцениваются — об этом сказано на экране.
 const LV = { B1: 'B1', A2: 'A2', A1: 'ниже A2' };
 export const lvName = v => LV[v] || '';
@@ -275,7 +293,8 @@ export function evalParse(text) {
 export function evalPrompt(set, run) {
   const P = set.t3.who ? partnerOf(set) : null, t = p => run.txt[p] || '— (ничего не распознано)';
   return `Это полный прогон устной части экзамена DTZ: три части подряд, без подготовки. Длился ${clock(run.sec || 0)} (на экзамене один кандидат говорит около 8 минут).
-Оцени прогон так, как это делают экзаменаторы, но только по тому, что видно в тексте. Произношение, интонацию и беглость по тексту оценить нельзя — не оценивай их.
+Оцени прогон так, как это делают экзаменаторы, но только по тому, что видно в тексте. Произношение и интонацию по тексту оценить нельзя — не оценивай их.
+${run.pace ? `Беглость измерена по записи: ${paceLine(run.pace)}. Ориентир для уверенного B1 — примерно 70–100 слов в минуту без частых долгих пауз. Учти это в оценке языка и скажи о беглости одной фразой.` : 'Беглость по тексту оценить нельзя — не оценивай её.'}
 
 Что оценивать:
 1. Выполнение задания (Aufgabenbewältigung) — отдельно по каждой части. Teil 1: рассказал ли о себе по опорным словам и ответил ли на вопросы по существу. Teil 2: описал ли фотографию (кто, где, что делают) и рассказал ли о своём опыте. Teil 3: предлагал ли сам, реагировал ли на партнёра, обсудил ли пункты задания, подвёл ли итог.
@@ -313,8 +332,9 @@ export function exdoneView(set, ctx) {
   const words = p => (ctx.st(src(p)).txt?.[p] || '').split(/\s+/).filter(Boolean).length;
   let h = `<div class="tr-sum tr-end"><p class="tr-big">Прогон окончен</p><p>${set.src ? 'Случайный вариант' : set.title} · время ${clock(sec || 0)}</p><p class="muted">На экзамене один кандидат говорит около 8 минут из шестнадцати.</p></div>`;
   const run = ctx.st('sp00').hist?.[0], mine = run?.id === set.id ? run : null;
+  h += `<h2>Темп и паузы</h2>${mine?.pace ? paceHtml(mine.pace) : `<p class="muted">${V.engineName() === 'whisper' ? 'В этом прогоне речи было слишком мало, чтобы посчитать темп.' : 'Темп и паузы считаются только при распознавании через Whisper: добавьте ключ Groq в Einstellungen.'}</p>`}`;
   h += `<h2>Оценка по критериям DTZ</h2>${lvHtml(mine?.lv)}<div class="sp-ai ex-ev">${mine?.ev ? ctx.md(mine.ev) : ''}</div>`;
-  h += ctx.hasKey() ? `<p><button class="${mine?.ev ? '' : 'primary'}" data-sx="exeval">${mine?.ev ? 'Оценить заново' : 'Оценить прогон'}</button></p><p class="muted">ИИ ставит уровень за каждую часть и за язык и называет одну главную вещь, которую стоит исправить. Оценка приблизительная: она ставится по распознанному тексту, произношение и беглость в неё не входят.</p>` : '<p class="muted">Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ».</p>';
+  h += ctx.hasKey() ? `<p><button class="${mine?.ev ? '' : 'primary'}" data-sx="exeval">${mine?.ev ? 'Оценить заново' : 'Оценить прогон'}</button></p><p class="muted">ИИ ставит уровень за каждую часть и за язык и называет одну главную вещь, которую стоит исправить. Оценка приблизительная: она ставится по распознанному тексту, произношение в неё не входит, беглость учитывается только при распознавании через Whisper.</p>` : '<p class="muted">Для оценки нужен ключ ИИ: Einstellungen → «Разбор ответов ИИ».</p>';
   h += '<h2>Что дальше</h2><p class="muted">Откройте каждую часть: текст ответа уже там. Отметьте самопроверку, получите разбор ИИ и сравните с образцом.</p><div class="tr-blocks">';
   for (const p of ORDER) h += `<button class="tr-block" data-sx="task" data-set="${src(p)}" data-part="${p}"><b lang="de">${PARTS[p].title}</b>${set.src ? `<span lang="de">${esc(soloTitle(setOf(src(p))) || setOf(src(p)).title)}</span>` : ''}<span class="tr-st">${V.canDictate ? `распознано слов: ${words(p)}` : 'текст можно напечатать'}</span></button>`;
   return { title: `Prüfung · ${set.title}`, body: h + '</div>', bar: '<button class="primary wide" data-sx="hub">К разделу</button>', pos: '' };

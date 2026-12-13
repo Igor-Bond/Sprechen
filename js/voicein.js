@@ -48,8 +48,20 @@ export function dictate(opts) { return engineName() === 'whisper' ? dictateWhisp
 const WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions', MAX_REC = 300000;
 // На тишине Whisper иногда «слышит» титры из обучающих видео — такие хвосты убираются
 const HALLU = /(Untertitel(ung)?\s+(der|von|im Auftrag)\b.*$|Vielen Dank fürs Zuschauen[.!]?|\S*Amara\.org\S*|Copyright WDR.*$)/gi;
-async function transcribe(blob, hint) {
+// Темп и паузы одного ответа по времени слов: items — [{ s, e, n }] в секундах (n — сколько слов в куске, обычно одно).
+// first — сколько прошло до первого слова, span — от первого слова до последнего (с паузами), gaps — паузы не короче PAUSE.
+export const PAUSE = 2.5;
+export function paceOf(items) {
+  const w = (items || []).filter(x => Number.isFinite(x?.s) && Number.isFinite(x?.e) && x.e >= x.s).sort((a, b) => a.s - b.s);
+  if (!w.length) return null;
+  const gaps = [];
+  for (let i = 1; i < w.length; i++) { const g = w[i].s - w[i - 1].e; if (g >= PAUSE) gaps.push(Math.round(g * 10) / 10); }
+  return { n: w.reduce((n, x) => n + (x.n || 1), 0), first: Math.round(w[0].s * 10) / 10, span: Math.round((w.at(-1).e - w[0].s) * 10) / 10, gaps };
+}
+async function transcribe(blob, hint, timed = true) {
   const fd = new FormData(), type = blob.type || 'audio/webm';
+  // время каждого слова — для темпа и пауз; если сервер такого запроса не примет, он повторяется без этого
+  if (timed) { fd.append('timestamp_granularities[]', 'word'); fd.append('timestamp_granularities[]', 'segment'); }
   fd.append('file', blob, 'speech.' + (type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'));
   // Полная модель large-v3 (не turbo): она заметно лучше понимает немецкий с акцентом. Язык задан жёстко, а подсказка начинается
   // с немецкой фразы — без этого на невнятной записи Whisper сбивается на английский или русский.
@@ -61,17 +73,22 @@ async function transcribe(blob, hint) {
   try { r = await fetch(WHISPER_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + engine.key }, body: fd, signal: ctl.signal }); }
   catch { throw new Error(ctl.signal.aborted ? 'Whisper не ответил за 25 секунд' : 'Нет связи с сервером распознавания (Groq)'); }
   finally { clearTimeout(t); }
+  if (r.status === 400 && timed) return transcribe(blob, hint, false);
   if (!r.ok) throw new Error(r.status === 401 ? 'Ключ Groq не подходит: проверьте его в Einstellungen' : r.status === 429 ? 'Лимит Groq на сейчас исчерпан: подождите минуту или уберите ключ Groq в Einstellungen'
     : r.status === 413 ? 'Запись слишком длинная для распознавания' : 'Распознавание Whisper не сработало (' + r.status + ')');
   const j = await r.json();
   // Куски, в которых модель сама не уверена, что это речь, выбрасываются: это шум, вдох или чужой голос вдалеке
   const segs = Array.isArray(j.segments) ? j.segments.filter(s => !(s.no_speech_prob > 0.6) && !(s.avg_logprob < -1.2)) : null;
   const text = String(segs ? segs.map(s => s.text).join(' ') : j.text || '').replace(HALLU, ' ').replace(/\s+/g, ' ').trim();
-  return /[а-яёіїєґ]/i.test(text) ? '' : text; // кириллица в немецком ответе — модель ушла не в тот язык: лучше «не распознано», чем чужой текст
+  if (!text || /[а-яёіїєґ]/i.test(text)) return { text: '', pace: null };
+  // слова берутся только из кусков, признанных речью; нет времени слов — темп считается грубее, по кускам
+  const inSeg = x => !segs || segs.some(s => x.start >= s.start - 0.05 && x.end <= s.end + 0.05);
+  const items = Array.isArray(j.words) && j.words.length ? j.words.filter(inSeg).map(x => ({ s: x.start, e: x.end })) : (segs || []).map(s => ({ s: s.start, e: s.end, n: String(s.text).trim().split(/\s+/).filter(Boolean).length }));
+  return { text, pace: paceOf(items) }; // кириллица в немецком ответе — модель ушла не в тот язык: лучше «не распознано», чем чужой текст
 }
 // Whisper: микрофон пишется целиком, конец ответа определяется по громкости (тишина после речи), запись уходит на сервер, текст приходит один раз.
 // Тишина здесь настоящая, а не «давно не было текста», поэтому ждать её можно меньше, чем в браузерном движке.
-function dictateWhisper({ onText, onEnd, onReady, onState, onVoice, wait = 0, silence = 0, hint = '' }) {
+function dictateWhisper({ onText, onEnd, onReady, onState, onVoice, onPace, wait = 0, silence = 0, hint = '' }) {
   stopAll();
   const quiet = silence ? Math.max(2000, silence * 0.6) : 0, chunks = [];
   let ended = false, stopping = false, stream = null, mr = null, ctx = null, tick = 0, spoke = false, peak = 0, t0 = 0;
@@ -101,7 +118,7 @@ function dictateWhisper({ onText, onEnd, onReady, onState, onVoice, wait = 0, si
       // речи не было (или почти не было слышно) — запрос не тратится
       if (!chunks.length || !(spoke || (peak > 0.004 && Date.now() - t0 > 1200))) return finish('', null);
       onState?.('send');
-      try { finish(await transcribe(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }), hint), null); } catch (err) { finish('', err); }
+      try { const r = await transcribe(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }), hint); if (r.text && r.pace && !ended) onPace?.(r.pace); finish(r.text, null); } catch (err) { finish('', err); }
     };
     mr.start(); t0 = Date.now();
     // громкость микрофона: по ней видно, что человек заговорил и что он замолчал

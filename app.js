@@ -438,6 +438,7 @@ function exAsk(fresh = true) {
     ex.pending.push(new Promise(r => { done = r; }));
     V.dictate({
       ...mic(),
+      onPace: p => { if (X.ex === ex) SPR.paceAdd(ex.pace[part], p); },
       onText: t => {
         if (X.ex !== ex) return;
         if (ex.tok !== tok) { if (!got) late = t; return; } // Whisper: текст пришёл, когда вопрос уже сменился
@@ -454,7 +455,7 @@ function exAsk(fresh = true) {
   if (Sp.status() === 'none' || Sp.status() === 'off') listen(); else Sp.speak([['f1', say]], { rate: S.rate || 1 }).then(listen);
 }
 function exStart(setId) {
-  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [], nf: !!(S.key && V.canDictate), nq: {}, nqAi: {} };
+  X.ex = { i: 0, tok: 0, phase: 'ask', buf: '', heard: '', sec: 0, t0: Date.now(), txt: { t1: '', t2: '', t3: '' }, pending: [], pace: SPR.paceNew(), nf: !!(S.key && V.canDictate), nq: {}, nqAi: {} };
   sxGo('exam', { set: setId });
   const ex = X.ex;
   exClock(ex);
@@ -509,7 +510,7 @@ async function exFinish() {
   for (const id of new Set(SPR.ORDER.map(p => SPR.srcOf(X.set, p)))) X.T.save(id);
   // история прогонов: последние двадцать, новый — первым; оценка ИИ дописывается в запись позже
   { const st0 = trSt(), w = SPR.ORDER.reduce((n, p) => n + ex.txt[p].split(/\s+/).filter(Boolean).length, 0);
-    st0.hist = [{ at: Date.now(), sec: ex.sec, id: X.set, title: mix ? 'Zufall' : SPR.setOf(X.set).title, w }, ...(st0.hist || [])].slice(0, 20); X.T.save('sp00'); }
+    st0.hist = [{ at: Date.now(), sec: ex.sec, id: X.set, title: mix ? 'Zufall' : SPR.setOf(X.set).title, w, ...(SPR.paceSum(ex.pace) ? { pace: SPR.paceSum(ex.pace) } : {}) }, ...(st0.hist || [])].slice(0, 20); X.T.save('sp00'); }
   X.ex = null;
   sxGo('exdone', {}, 'replace');
 }
@@ -528,7 +529,7 @@ async function exEval() {
   sxShow(out);
   try {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), fast: true, signal: ctl.signal,
-      user: SPR.evalPrompt(set, { txt, sec: run.sec, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }),
+      user: SPR.evalPrompt(set, { txt, sec: run.sec, pace: run.pace, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }),
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(acc).text); } });
     const E = SPR.evalParse(res);
     run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
@@ -555,6 +556,7 @@ function tkListen() {
   tkDraw(); micWait();
   V.dictate({
     wait: 20000, silence: 5000, ...mic(),
+    onPace: p => { if (tk.exam && X.ex && X.tk === tk) SPR.paceAdd(X.ex.pace.t3, p); },
     onText: t => { heard = t; const out = sxBody.querySelector('.tr-live'); if (out && t) { out.textContent = t; sxBody.scrollTop = sxBody.scrollHeight; } },
     onEnd: err => {
       if (!tkLive(tk) || tk.tok !== tok) return;
