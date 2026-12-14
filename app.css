@@ -288,3 +288,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .sc-ex .fe-i s::before { content: '✗ '; text-decoration: none; display: inline-block; }
 .sc-ex .fe-i b::before { content: '✓ '; }
 .fe-th { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.bd-gram { margin: 0 0 12px; }
+.tr-note button.link { display: inline; margin: 0; background: none; }

@@ -3,9 +3,9 @@
 // Теперь новая версия сначала скачивается вся, каждый файл сверяется с отпечатком из списка ниже, и только потом включается.
 // VERSION и FILES пишет tools/make-sw.mjs — его нужно запускать перед каждой публикацией.
 const PREFIX = 'sprechen-b1-';
-const VERSION = '062252bd65';
+const VERSION = '535139907c';
 const FILES = {
-  'app.css': '9c3b7b591deea511e1cf8078883beaa59980ebb665b37bdf26f989ea567d158f',
+  'app.css': '759179e35e4911d3f739c797b8c1981f82ca40777c8117a387edca3aa49b22ff',
   'app.js': '81784ba256448fa91c76def5100248728e0a1adbda560c6bbdd850f30948e55b',
   'assets/arbeit.jpg': 'bb970d414c995c6f3d887843ad49c42c0c8a6456feadf4fee3affb42e9a21d35',
   'assets/arzt.jpg': '7612292144e7652f365f1252654c69d84e722e41395091b588e0e9c5d975fffb',
@@ -42,12 +42,12 @@ const FILES = {
   'js/data/s07.js': '2bd65b66afe28fd1d9bdaa867e2e77c010f0842fa9b9accc97f61f792e8f5de2',
   'js/data/s08.js': '09a8e0f48b4a91c9da7626ac74b3a464e1094919544c4c721e2b6049e3aaacdd',
   'js/data/scenes.js': '952362b62c9f0ac781d778b1813309c1746d3a8ba98665e62dcbe7fe9f646be4',
-  'js/data/schule.js': '398c20a3805b9f95167cfe0fbbc2ef65bf5db02bcf68b8f2de3d55092fbc4598',
+  'js/data/schule.js': '5dc787e2f6312dd4bdfd46baece9cc95f6fd5d5c698494058bd43b901c485a40',
   'js/db.js': 'e82e6b3f9682907b0aec76320780b0fcebe7b72be53bc2f108be68df8df4380c',
   'js/llm.js': '181956fac397ec4540089d9767ddacc883826911f2e23a9f5330ba673e867359',
   'js/speak.js': 'a8c801bc65be669115ab92b37f7d4d0998d27613c1b2d157050d7f15eca9428f',
   'js/trainer.js': '92dbd0bc2b26714b3c03e4cc6c1ace99cafbf4115f829dbc52b25990279a1586',
-  'js/views.js': '76d293e67fd551e733d7b0e8f27676c659a96f4385bc4f64245d3bff257d4ac1',
+  'js/views.js': '13da40fa4e1e1bb42b1ffae27cf01f78f40b9a335f4cb2dd44e326ed295d157e',
   'js/voice.js': 'bde932e6376061270ab352540af1b50fc35aa45d89af3d9f1bb84d58a01e83a6',
   'js/voicein.js': '2733e6344ff13ef0f7212580ebbf5d68d6612c851cf223d36b3ae1ac146418c3',
   'manifest.webmanifest': '26a66183c0396cdff34a413432568976fe3def9a59a6863bf58b1a9e25a99ccd',

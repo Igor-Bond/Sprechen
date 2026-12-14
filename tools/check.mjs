@@ -238,7 +238,7 @@ for (const d of DRILLS) {
   for (const t of SCHULE) {
     if (!/^[a-z0-9]{1,5}$/.test(t.id || '') || ids.has(t.id)) err.push(`id темы: «${t.id}»`); ids.add(t.id);
     if (!t.title || !t.ru || !Array.isArray(t.rule) || t.rule.length < 2 || !Array.isArray(t.ex) || t.ex.length < 2) err.push(`${t.id}: нет названия, правила или примеров`);
-    if (!Array.isArray(t.drills) || t.drills.length !== 8) { err.push(`${t.id}: упражнений должно быть восемь`); continue; }
+    if (!Array.isArray(t.drills) || t.drills.length < 8 || t.drills.length > 10) { err.push(`${t.id}: упражнений должно быть от восьми до десяти`); continue; }
     for (const [cue, de, ...alt] of t.drills) {
       if (!cue || !/[а-я]/i.test(cue)) err.push(`${t.id}: задание без русского текста — «${de}»`);
       for (const v of [de, ...alt]) {

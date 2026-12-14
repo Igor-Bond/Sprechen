@@ -1,5 +1,6 @@
 // Schule: темы по типичным ошибкам. В каждой — короткое правило, примеры «неверно → верно» и восемь упражнений голосом.
-// Упражнение: [задание по-русски, верное предложение, …другие принятые формулировки]. Без цифр и скобок в немецком тексте.
+// Темы wo и verm — для описания фото (Teil 2); на них ссылается раздел Bild beschreiben.
+// Упражнение: [задание по-русски, верное предложение, …другие принятые формулировки]. В теме от восьми до десяти упражнений. Без цифр и скобок в немецком тексте.
 // id темы совпадает с кодом, которым ИИ помечает ошибку в разборе (заглавными буквами).
 export const SCHULE = [
   { id: 'nv', title: 'Nebensatz: Verb am Ende', ru: 'После weil, dass, wenn, obwohl глагол уходит в конец',
@@ -27,6 +28,37 @@ export const SCHULE = [
       ['Начните с «Morgen»: Ich habe einen Termin beim Arzt.', 'Morgen habe ich einen Termin beim Arzt.'],
       ['Начните с «Danach»: Wir gehen zusammen essen.', 'Danach gehen wir zusammen essen.'],
       ['Начните с «Leider»: Ich kann am Samstag nicht kommen.', 'Leider kann ich am Samstag nicht kommen.'],
+      ['Начните с «Auf dem Bild»: Ich sehe eine Familie.', 'Auf dem Bild sehe ich eine Familie.', 'Auf dem Foto sehe ich eine Familie.'],
+      ['Начните с «Links»: Eine Frau steht.', 'Links steht eine Frau.'],
+    ] },
+  { id: 'wo', title: 'Wo ist was?', ru: 'Описание фото: auf dem Tisch, in der Küche, im Hintergrund — место и дательный падеж',
+    rule: ['На вопрос «где?» после **in, auf, an, neben, vor, hinter, unter, über, zwischen** стоит дательный падеж: **auf dem Tisch, in der Küche, an der Wand, neben der Frau**.', 'Слияния: **in dem → im, an dem → am**. Готовые начала для фото: **Im Vordergrund, Im Hintergrund, In der Mitte, Links, Rechts**.', 'Если предложение начинается с места, сразу за ним идёт глагол: **Im Hintergrund sehe ich …, Auf dem Tisch steht …** Глаголы положения: **stehen, sitzen, liegen, hängen**.'],
+    ex: [['Auf den Tisch steht eine Vase', 'Auf dem Tisch steht eine Vase'], ['Im Hintergrund ich sehe einen Baum', 'Im Hintergrund sehe ich einen Baum']],
+    drills: [
+      ['Скажите по-немецки: На столе стоит ваза.', 'Auf dem Tisch steht eine Vase.'],
+      ['Скажите по-немецки: Женщина сидит на кухне.', 'Die Frau sitzt in der Küche.'],
+      ['Скажите по-немецки: Рядом с женщиной стоит мужчина.', 'Neben der Frau steht ein Mann.'],
+      ['Скажите по-немецки: На заднем плане я вижу дерево.', 'Im Hintergrund sehe ich einen Baum.'],
+      ['Скажите по-немецки: На переднем плане сидят двое детей.', 'Im Vordergrund sitzen zwei Kinder.'],
+      ['Скажите по-немецки: На стене висит картина.', 'An der Wand hängt ein Bild.'],
+      ['Скажите по-немецки: Перед домом стоит велосипед.', 'Vor dem Haus steht ein Fahrrad.'],
+      ['Скажите по-немецки: В середине я вижу семью.', 'In der Mitte sehe ich eine Familie.', 'In der Mitte des Bildes sehe ich eine Familie.'],
+      ['Скажите по-немецки: Слева стоит машина.', 'Links steht ein Auto.', 'Auf der linken Seite steht ein Auto.'],
+      ['Скажите по-немецки: Дети играют в парке.', 'Die Kinder spielen im Park.'],
+    ] },
+  { id: 'verm', title: 'Vermutungen', ru: 'Описание фото: vielleicht, wahrscheinlich, ich glaube, dass …, sie sieht müde aus',
+    rule: ['На фото не всё видно — нужно предполагать. **Vielleicht, Wahrscheinlich, Vermutlich** в начале, сразу за ними глагол: **Vielleicht sind sie Kollegen.**', '**Ich glaube / denke / vermute, dass …** — глагол в конце: **Ich glaube, dass sie einen Geburtstag feiern.**', 'Как кто-то выглядит — **aussehen**, приставка уходит в конец: **Die Frau sieht müde aus.**'],
+    ex: [['Vielleicht sie sind Kollegen', 'Vielleicht sind sie Kollegen'], ['Die Frau aussieht müde', 'Die Frau sieht müde aus']],
+    drills: [
+      ['Начните с «Vielleicht»: Sie sind Kollegen.', 'Vielleicht sind sie Kollegen.'],
+      ['Начните с «Ich glaube, dass»: Sie feiern einen Geburtstag.', 'Ich glaube, dass sie einen Geburtstag feiern.'],
+      ['Начните с «Wahrscheinlich»: Es ist Sommer.', 'Wahrscheinlich ist es Sommer.'],
+      ['Скажите по-немецки: Женщина выглядит усталой.', 'Die Frau sieht müde aus.'],
+      ['Начните с «Ich vermute, dass»: Sie sind eine Familie.', 'Ich vermute, dass sie eine Familie sind.'],
+      ['Скажите по-немецки: Мужчина выглядит счастливым.', 'Der Mann sieht glücklich aus.'],
+      ['Начните с «Ich denke, dass»: Sie kennen sich gut.', 'Ich denke, dass sie sich gut kennen.'],
+      ['Начните с «Vielleicht»: Sie warten auf den Bus.', 'Vielleicht warten sie auf den Bus.'],
+      ['Скажите по-немецки: Люди выглядят довольными.', 'Die Leute sehen zufrieden aus.', 'Die Menschen sehen zufrieden aus.'],
     ] },
   { id: 'dat', title: 'Dativ', ru: 'mit, bei, nach, zu, von, aus, seit и глаголы helfen, gefallen, schmecken',
     rule: ['После **mit, bei, nach, zu, von, aus, seit** всегда дательный падеж: **mit dem Bus, bei meiner Schwester**.', 'Глаголы **helfen, danken, gefallen, schmecken, gehören** требуют дательного: **Sie hilft mir.**', 'Формы: **dem / der / dem / den** (+n), **mir, dir, ihm, ihr, uns, Ihnen**; **meinem, meiner**.'],
@@ -53,6 +85,7 @@ export const SCHULE = [
       ['Скажите по-немецки: Мы приглашаем соседей.', 'Wir laden die Nachbarn ein.'],
       ['Скажите по-немецки: Я еду на автобусе — «беру автобус».', 'Ich nehme den Bus.'],
       ['Скажите по-немецки: Это для моего сына.', 'Das ist für meinen Sohn.'],
+      ['Скажите по-немецки: На фото есть стол — через «es gibt».', 'Auf dem Bild gibt es einen Tisch.', 'Auf dem Foto gibt es einen Tisch.'],
     ] },
   { id: 'perf', title: 'Perfekt', ru: 'Прошедшее время: haben или sein и причастие в конце',
     rule: ['О прошлом в разговоре говорят в Perfekt: **haben / sein** на втором месте, причастие в конце: **Ich habe lange gearbeitet.**', '**sein** — при движении и смене состояния: **gegangen, gefahren, gekommen, geblieben, aufgestanden, geworden**. В остальных случаях **haben**.', 'Причастие: **ge…t** (gelernt, gekauft) или **ge…en** (gefahren, getroffen); у отделяемых **ge** внутри: **eingekauft**.'],
@@ -105,6 +138,8 @@ export const SCHULE = [
       ['Скажите по-немецки: Мои дети ходят в школу.', 'Meine Kinder gehen in die Schule.', 'Meine Kinder gehen zur Schule.'],
       ['Скажите по-немецки: Он помогает мне дома.', 'Er hilft mir zu Hause.'],
       ['Скажите по-немецки: Что ты ешь на завтрак?', 'Was isst du zum Frühstück?'],
+      ['Скажите по-немецки: Женщина носит красное платье.', 'Die Frau trägt ein rotes Kleid.'],
+      ['Скажите по-немецки: Мужчина читает газету.', 'Der Mann liest eine Zeitung.'],
     ] },
   { id: 'art', title: 'Artikel und Genus', ru: 'der, die, das и ein, eine — род существительного',
     rule: ['Род нужно учить вместе со словом: **der Zug, die Wohnung, das Kind**.', 'Подсказки: на **-ung, -heit, -keit, -ion, -e** обычно **die**; на **-chen, -um, -ment** — **das**; дни, месяцы, времена года — **der**.', 'С неопределённым артиклем: **ein** (der, das), **eine** (die): **eine gute Idee, ein großes Problem**.'],
