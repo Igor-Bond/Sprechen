@@ -290,3 +290,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .fe-th { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 .bd-gram { margin: 0 0 12px; }
 .tr-note button.link { display: inline; margin: 0; background: none; }
+.ex-pts { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 6px 12px; margin: 0 0 8px; }
+.ex-pts p { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 0; font-size: 14.5px; }
+.ex-pts p span { flex: 1; min-width: 0; }
+.ex-pts p i { font-style: normal; border-radius: 999px; padding: 1px 9px; font-size: 12.5px; white-space: nowrap; }
+.ex-pts p b { width: 76px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ex-pts hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.ex-pn { font-size: 13px; margin: 0 0 10px; }
