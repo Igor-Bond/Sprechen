@@ -55,6 +55,12 @@ const THINK = [{ thinkingConfig: { thinkingLevel: 'minimal' } }, { thinkingConfi
 // HEAD — сколько ждать начала ответа (дальше пробуется следующая модель), STALL — сколько ждать очередной кусок уже идущего ответа,
 // HEDGE — через сколько, не дождавшись лучшей модели, параллельно спросить быструю.
 const HEAD = 12000, STALL = 20000, HEDGE = 3500;
+// STAG — сколько ждать молчащую модель, прежде чем параллельно спросить следующую (первую не бросаем: ответит раньше — возьмём её)
+const STAG = 4000;
+// Снятые модели (404 «no longer available») Google продолжает показывать в списке. Запоминаем их на неделю, чтобы не тратить на них попытки.
+const GONE = new Map();
+try { for (const [m, t] of Object.entries(JSON.parse(localStorage.getItem('sprechen-gemini-gone')) || {})) if (Date.now() - t < 7 * 864e5) GONE.set(m, t); } catch {}
+function gone(m) { GONE.set(m, Date.now()); try { localStorage.setItem('sprechen-gemini-gone', JSON.stringify(Object.fromEntries(GONE))); } catch {} }
 function linked(signal) {
   const c = new AbortController();
   if (signal?.aborted) c.abort(); else signal?.addEventListener('abort', () => c.abort(), { once: true });
@@ -123,10 +129,13 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
   const all = await ranked(key, signal);
   const now = Date.now();
   // quick (реплика партнёра): важнее скорость, чем глубина, поэтому вперёд идут lite-модели
-  let queue = [...new Set(quick ? [G.quick, ...all.filter(m => /lite/i.test(m)), model, G.good, ...all] : [model, G.good, ...all])].filter(m => m && m !== 'auto');
+  let queue = [...new Set(quick ? [G.quick, ...all.filter(m => /lite/i.test(m)), model, G.good, ...all] : [model, G.good, ...all])].filter(m => m && m !== 'auto' && !GONE.has(m));
   const free = queue.filter(m => !(G.busy.get(m) > now));
-  queue = (free.length ? free : queue).slice(0, 6);
+  queue = free.length ? free : queue;
+  // быстрый запрос: до шести больших моделей и до трёх lite — отказ приходит за секунду-две, так что длинная очередь стоит недорого
+  queue = fast && !quick ? [...queue.filter(m => !/lite/i.test(m)).slice(0, 6), ...queue.filter(m => /lite/i.test(m)).slice(0, 3)] : queue.slice(0, 8);
   let last = 0, msg = '', fatal = false;
+  const seen = new Set();
   // Одна модель: перебор настроек «обдумывания», предел ожидания. Возвращает { r, ctl, m } или null (тогда last и msg говорят почему).
   const attempt = async (m, outer) => {
     for (let vi = fast ? G.think.get(m) ?? 0 : THINK.length - 1; ; vi++) {
@@ -142,39 +151,50 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
       } catch {
         if (outer.aborted) return null;
         if (!slow) throw new Error('Не удалось связаться с Google. Проверьте интернет.');
-        last = 503; msg = ''; G.busy.set(m, Date.now() + 120000); return null; // модель молчит — считаем её занятой
+        last = 503; msg = ''; seen.add(503); G.busy.set(m, Date.now() + 120000); return null; // модель молчит — считаем её занятой
       } finally { clearTimeout(t); }
       if (r.ok) { if (fast) G.think.set(m, vi); return { r, ctl, m }; }
       const status = r.status, text = (await r.json().catch(() => null))?.error?.message || '';
       if (status === 400 && THINK[vi] && !/API key/i.test(text)) continue; // настройку не приняли — пробуем следующую
       if (fast && status !== 400) G.think.set(m, vi);
-      last = status; msg = text;
+      last = status; msg = text; seen.add(status);
       if (![404, 429, 500, 503].includes(status)) { fatal = true; return null; }
+      if (status === 404) gone(m);
       G.busy.set(m, Date.now() + 120000);
       if (G.good === m) G.good = '';
       if (G.quick === m) G.quick = '';
       return null;
     }
   };
-  const chain = async (list, ctl) => {
-    for (const m of list) {
-      if (fatal || ctl.signal.aborted) return null;
-      const x = await attempt(m, ctl.signal);
-      if (x) return { ...x, own: ctl };
-    }
-    return null;
-  };
+  // Модели спрашиваются по очереди; отказала — сразу следующая. В быстром запросе, если модель молчит дольше STAG,
+  // следующая спрашивается параллельно. Побеждает первая ответившая, опоздавшие ответы обрываются.
+  const chain = (list, ctl) => new Promise((res, rej) => {
+    let i = 0, running = 0, over = false, timer = 0;
+    const finish = x => { if (!over) { over = true; clearTimeout(timer); res(x); } };
+    const next = () => {
+      clearTimeout(timer);
+      if (over) return;
+      if (fatal || ctl.signal.aborted || i >= list.length) { if (!running) finish(null); return; }
+      const m = list[i++]; running++;
+      attempt(m, ctl.signal).then(x => {
+        running--;
+        if (x && over) x.ctl.abort(); else if (x) finish({ ...x, own: ctl }); else next();
+      }, e => { running--; if (!over) { over = true; clearTimeout(timer); rej(e); } });
+      if (fast) timer = setTimeout(next, STAG);
+    };
+    next();
+  });
   // Большие бесплатные модели часто перегружены и отвечают отказом лишь через 10–12 секунд. Поэтому для быстрых запросов:
   // если лучшая модель не начала отвечать за HEDGE, параллельно спрашивается lite-модель, и берётся тот ответ, что пришёл первым.
-  const lite = fast && !quick ? queue.find(m => /lite/i.test(m)) : '';
-  const main = lite ? queue.filter(m => m !== lite) : queue;
+  const lites = fast && !quick ? queue.filter(m => /lite/i.test(m)) : [], lite = lites[0];
+  const main = lite ? queue.filter(m => !lites.includes(m)) : queue;
   const cA = linked(signal), cB = linked(signal);
   let win;
   if (!lite || !main.length) win = await chain(queue, cA);
   else {
     let started = false, resB;
     const pA = chain(main, cA), pB = new Promise(res => { resB = res; });
-    const startB = () => { if (!started) { started = true; resB(chain([lite], cB)); } };
+    const startB = () => { if (!started) { started = true; resB(chain(lites, cB)); } };
     const timer = setTimeout(startB, HEDGE);
     try {
       win = await new Promise((res, rej) => {
@@ -189,9 +209,10 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   if (!win) {
     if (last === 400 && /API key/i.test(msg) || last === 401 || last === 403) throw new Error('Ключ Google не принят. Проверьте его в настройках.');
-    if (last === 429) throw new Error('Исчерпан лимит запросов Gemini на всех моделях. Попробуйте позже.');
+    // причина называется по самому частому случаю: перегрузка важнее лимита, лимит важнее снятой модели
+    if (seen.has(503) || seen.has(500)) throw new Error('Модели Gemini сейчас перегружены. Попробуйте через минуту.');
+    if (seen.has(429)) throw new Error('Исчерпан лимит запросов Gemini на всех моделях. Попробуйте позже.');
     if (last === 404) throw new Error('Модели Gemini недоступны для вашего ключа.');
-    if (last === 503 || last === 500) throw new Error('Все модели Gemini сейчас перегружены. Попробуйте через минуту.');
     throw new Error(`Ошибка Gemini (${last}): ${msg}`);
   }
   const r = win.r, live = win.ctl;
