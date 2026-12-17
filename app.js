@@ -100,7 +100,7 @@ async function install() {
   installRedraw();
 }
 let recTick = 0, exTick = 0, spAi = null, tkAi = null, sxPlaying = false;
-const sxCtx = () => ({ install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, ptype: () => trSt().pt || 'norm', blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ groq: S.groq || '', key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
+const sxCtx = () => ({ mix: X.mix || '', install: installState, st: X.T.st, day: TR.today(), md, hasKey: () => !!S.key, ptype: () => trSt().pt || 'norm', blob: (id, part) => recBlobs.get(id + part) || '', speechBox: () => speechBox(X.T), set: () => ({ groq: S.groq || '', key: S.key || '', level: S.level || 'A2', theme: S.theme || 'sepia' }) });
 const trEnv = () => ({ canDictate: V.canDictate, st: trSt() });
 const trSt = () => X.T.st('sp00');
 function trSave() { const st = trSt(); delete st.dr; X.T.save('sp00'); } // st.dr — счёт прежнего тренажёра, он больше не нужен
@@ -140,9 +140,10 @@ function sxLeave() {
 // mode: push — новый экран в истории, replace — вместо текущего, none — тот же экран (следующая карточка)
 function sxGo(scr, p = {}, mode = 'push') {
   sxLeave();
+  if (scr !== 'task' && scr !== 'talk') X.mix = ''; // «часть случайного прогона» живёт только на экране задания и в разговоре из него
   Object.assign(X, p, { scr });
   // карточку и прогон из истории не восстановить: «вперёд» вернёт на их список
-  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'bild' ? 'bsel' : scr === 'react' ? 'hub' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part } };
+  const state = { v: 'sprechen', x: { scr: scr === 'card' || scr === 'done' ? 'home' : scr === 'exam' ? 'exsel' : scr === 'bild' ? 'bsel' : scr === 'react' ? 'hub' : scr === 'talk' ? 'task' : scr, set: X.set, part: X.part, mix: X.mix || '' } };
   if (mode === 'push') history.pushState(state, ''); else if (mode === 'replace') history.replaceState(state, '');
   sxDraw();
   if (scr === 'voice' && Sp.status() !== 'ok') Sp.ready().then(() => { if (X.scr === 'voice') sxDraw(true); });
@@ -810,7 +811,7 @@ function sxClick(el) {
   else if (act === 'thema') sxGo('thema', { set: el.dataset.id }, X.scr === 'thema' ? 'replace' : 'push');
   else if (act === 'fldel') { const st0 = trSt(); st0.fl = (st0.fl || []).filter(e => e.k !== el.dataset.k); trSave(); sxDraw(true); }
   else if (act === 'hub') history.back();
-  else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part }, X.scr === 'task' ? 'replace' : 'push');
+  else if (act === 'task') sxGo('task', { set: el.dataset.set, part: el.dataset.part, mix: el.dataset.mix || '' }, X.scr === 'task' ? 'replace' : 'push');
   else if (act === 'exam') exStart(el.dataset.set);
   else if (act === 'exmix') exStart(SPR.mixId());
   else if (act === 'exnext') exNext();
@@ -879,7 +880,7 @@ async function load() {
 addEventListener('popstate', e => {
   if (!X) return;
   sxLeave();
-  Object.assign(X, e.state?.x || { scr: 'hub' });
+  Object.assign(X, { mix: '' }, e.state?.x || { scr: 'hub' });
   sxDraw();
 });
 // Вернулись в приложение: в другой вкладке могли поменять настройки или продвинуться в заданиях
