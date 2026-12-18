@@ -68,7 +68,7 @@ function linked(signal) {
 }
 const SKIP = /embedding|aqa|vision|image|imagen|tts|audio|veo|live|omni|genie|robotics|computer|gemma|learnlm/i;
 function rank(name) {
-  if (!/^gemini/i.test(name) || SKIP.test(name)) return -1;
+  if (!/^gemini/i.test(name) || SKIP.test(name) || /transcribe|banana|imagen|veo|lyria|robotics|computer/i.test(name)) return -1; // модели не для текста
   let s = 50;
   if (/flash/i.test(name)) s += 100;
   if (/lite/i.test(name)) s -= 30;

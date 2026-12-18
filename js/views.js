@@ -307,32 +307,34 @@ export function lvHtml(lv) {
   const row = ([k, name, w]) => `<p><span>${name}${k === 'a' ? ' *' : ''}</span><i class="lv-${stLv(lv.st[k])}">${STUFE[lv.st[k]]}</i><b>${lv.st[k] * w} из ${5 * w}</b></p>`;
   return `<p class="ex-lv"><b class="lv-${lv.all}">Итог · ${LV[lv.all]} · ${lv.score} из 100</b><span>Inhalt · ${lv.inhalt} из 50</span><span>Sprache · ${lv.sprache} из 50</span></p>
 <div class="ex-pts">${DTZ.slice(0, 5).map(row).join('')}<hr>${DTZ.slice(5).map(row).join('')}</div>
-<p class="muted ex-pn">Шкала экзамена DTZ: B1 — от 75 баллов, A2 — от 35. * Произношение по тексту не слышно, поэтому оно взято как среднее остальных трёх языковых критериев. Очень короткая часть не получает высокую ступень, а беглость не может быть выше той, что соответствует измеренному темпу.</p>`;
+<p class="muted ex-pn">Шкала экзамена DTZ: B1 — от 75 баллов, A2 — от 35. * Произношение по тексту не слышно, поэтому оно взято как среднее остальных трёх языковых критериев. Короткая часть не получает высокую ступень, беглость не может быть выше той, что соответствует измеренному темпу, а грамматика — высшей при нескольких найденных ошибках.</p>`;
 }
 // Баллы считает приложение, и оно же удерживает оценку ИИ в разумных пределах — так разные модели дают близкий результат.
 // 1. Объём: развёрнутость — часть критерия, поэтому у каждой части есть потолок по числу слов (вся часть: рассказ и ответы на вопросы).
 // 2. Ответы на вопросы (1B, 2B): если в части сказано хотя бы двадцать пять слов, ноль невозможен — ИИ иногда ставит его, не найдя ответ на один из вопросов.
 // 3. Беглость: если темп измерен по записи, ступень не выше той, что ему соответствует.
-const CAP = { t1: [8, 30, 50, 80], t2: [8, 30, 50, 80], t3: [5, 15, 35, 60] }; // меньше первого порога — не выше A1, дальше — A2, «A2 +», B1
+// 4. Грамматика: если ИИ сам выписал несколько грамматических ошибок, высшая ступень за Korrektheit невозможна, а при частых ошибках — не выше «A2 +».
+export const gramCap = (errs, words) => { const g = (errs || []).filter(e => e.t && e.t !== 'x' && e.t !== 'wort').length; return g >= 3 && words && g / words * 100 >= 1.2 ? 3 : g >= 2 ? 4 : 5; };
+const CAP = { t1: [8, 30, 55, 100], t2: [8, 30, 55, 100], t3: [5, 15, 35, 80] }; // меньше первого порога — не выше A1, дальше — A2, «A2 +», B1
 const capOf = (n, c) => (n < c[0] ? 1 : n < c[1] ? 2 : n < c[2] ? 3 : n < c[3] ? 4 : 5);
 export const paceCap = pace => { if (!pace?.wpm) return 5; const per = pace.n ? pace.pauses / pace.n : 0, w = pace.wpm; return Math.max(1, (w < 45 ? 2 : w < 60 ? 3 : w < 80 ? 4 : 5) - (per > 1.5 ? 1 : 0)); };
-export function evalLevels(st0, txt = {}, pace) {
+export function evalLevels(st0, txt = {}, pace, errs) {
   const wc = p => String(txt[p] || '').split(/\s+/).filter(Boolean).length, st = {};
   for (const [k, , , p] of DTZ.slice(0, 5)) {
     st[k] = txt[p] === undefined ? st0[k] : Math.min(st0[k], capOf(wc(p), CAP[p]));
     if (!st[k] && (k === '1b' || k === '2b') && txt[p] !== undefined && wc(p) >= 25) st[k] = Math.max(1, Math.min(st0[k.replace('b', 'a')], capOf(wc(p), CAP[p])) - 1);
   }
-  const f = Math.min(st0.f, paceCap(pace));
-  Object.assign(st, { f, k: st0.k, w: st0.w, a: Math.round((f + st0.k + st0.w) / 3) });
+  const f = Math.min(st0.f, paceCap(pace)), k = Math.min(st0.k, gramCap(errs, ['t1', 't2', 't3'].reduce((n, p) => n + wc(p), 0)));
+  Object.assign(st, { f, k, w: st0.w, a: Math.round((f + k + st0.w) / 3) });
   const sum = list => list.reduce((n, [k, , w]) => n + st[k] * w, 0), inhalt = sum(DTZ.slice(0, 5)), sprache = sum(DTZ.slice(5)), score = inhalt + sprache;
   return { all: score >= 75 ? 'B1' : score >= 35 ? 'A2' : 'A1', score, max: 100, inhalt, sprache, st };
 }
-// служебная строка в конце ответа: [[STUFEN 1A=4 1B=3 2A=4 2B=3 T3=3 F=3 K=3 W=4]]
-export function evalParse(text, txt, pace) {
+// служебная строка в начале ответа (в старых разборах — в конце): [[STUFEN 1A=4 1B=3 2A=4 2B=3 T3=3 F=3 K=3 W=4]]
+export function evalParse(text, txt, pace, errs) {
   const s = String(text || ''), m = s.match(/\[\[STUFEN([^\]]*)\]\]/), st = {}, K = { '1A': '1a', '1B': '1b', '2A': '2a', '2B': '2b', T3: '3', F: 'f', K: 'k', W: 'w' };
   for (const [, k, v] of (m?.[1] || '').matchAll(/(1A|1B|2A|2B|T3|F|K|W)\s*=\s*([0-5])/g)) st[K[k]] = +v;
   const full = Object.values(K).every(k => st[k] !== undefined);
-  return { text: s.replace(/\[\[(STUFEN|PUNKTE)[\s\S]*$/, '').replace(/\[{1,2}[A-Z]{0,6}$/, '').trim(), lv: full ? evalLevels(st, txt, pace) : null };
+  return { text: s.replace(/\[\[STUFEN[^\]\n]*(\]\]|$)/, '').replace(/\[\[PUNKTE[\s\S]*$/, '').replace(/\[{1,2}[A-Z]{0,6}$/, '').trim(), lv: full ? evalLevels(st, txt, pace, errs) : null };
 }
 // run: { txt: { t1, t2, t3 }, nq: { t1, t2 }, dlg, sec }
 const asked = (set, part) => examSteps(set, false).filter(([p, say]) => p === part && say !== INTRO[part] && say !== NACH).map(([, say]) => say);
@@ -379,15 +381,15 @@ ${run.nq?.t2 ? `Дополнительный вопрос экзаменатор
 Teil 3. ${taskText(set, 't3')}
 ${run.dlg?.length && P ? `Разговор с партнёром (${P.name}, его реплики писал ИИ):\n${run.dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}` : `Реплики ученика: ${t('t3')}`}
 
-Ответь строго в таком виде, коротко. Уровни (A2, B1) и баллы в тексте не называй — их посчитает приложение:
+Ответь строго в таком виде, коротко.
+Самая первая строка ответа, без пояснений: [[STUFEN 1A=… 1B=… 2A=… 2B=… T3=… F=… K=… W=…]] — вместо точек числа от 0 до 5.
+Дальше — разбор. Уровни (A2, B1) и баллы в нём не называй — их посчитает приложение:
 - **Teil 1.** Одна-две фразы: что получилось и чего не хватило — в рассказе и в ответах на вопросы.
 - **Teil 2.** Одна-две фразы: описание фото и рассказ о своём опыте.
 - **Teil 3.** Одна-две фразы.
 - **Язык.** Грамматика и словарь: по короткой фразе, с одним-двумя примерами из ответов. Отдельной фразой — о беглости${run.pace ? ': темп и паузы, с цифрами' : ''}.
 
-**Главное, что исправить:** одна вещь, которая сильнее всего поднимет оценку, и пример, как сказать лучше.
-
-Затем отдельной строкой, без пояснений: [[STUFEN 1A=… 1B=… 2A=… 2B=… T3=… F=… K=… W=…]] — вместо точек числа от 0 до 5.`;
+**Главное, что исправить:** одна вещь, которая сильнее всего поднимет оценку, и пример, как сказать лучше.`;
 }
 export function exdoneView(set, ctx) {
   const src = p => set.src?.[p] || set.id, sec = set.src ? ctx.st('sp00').mix?.sec : ctx.st(set.id).exam?.sec;

@@ -577,7 +577,7 @@ async function exEval() {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), fast: true, signal: ctl.signal,
       user: SPR.evalPrompt(set, { txt, sec: run.sec, pace: run.pace, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }) + SPR.FE_TAIL,
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(SPR.feParse(acc).text).text); } });
-    const F = SPR.feParse(res), E = SPR.evalParse(F.text, txt, run.pace), have = new Set((trSt().fe || []).map(e => e.k));
+    const F = SPR.feParse(res), E = SPR.evalParse(F.text, txt, run.pace, F.list), have = new Set((trSt().fe || []).map(e => e.k));
     run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
     X.fe = TR.errNew(F.list).filter(e => !have.has(e.k));
     const th = feNote(F.list);
