@@ -315,6 +315,8 @@ export function lvHtml(lv) {
 // 3. Беглость: если темп измерен по записи, ступень не выше той, что ему соответствует.
 // 4. Грамматика: если ИИ сам выписал несколько грамматических ошибок, высшая ступень за Korrektheit невозможна, а при частых ошибках — не выше «A2 +».
 export const gramCap = (errs, words) => { const g = (errs || []).filter(e => e.t && e.t !== 'x' && e.t !== 'wort').length; return g >= 4 && words && g / words * 100 >= 3 ? 3 : g >= 2 ? 4 : 5; }; // ИИ почти всегда выписывает до четырёх ошибок, поэтому сам их список оценку не снижает
+// 6. Описание фото: одно-два предложения о самой картинке — не выше «A2 +», сколько бы ученик ни рассказал потом о своём опыте.
+const picN = line => { const m = String(line || '').match(/\bS\s*=\s*(\d+)/); return m ? +m[1] : undefined; }, picCap = n => (n === undefined ? 5 : n <= 1 ? 2 : n === 2 ? 3 : 5);
 // 5. Язык в целом: по нескольким десяткам слов за весь прогон нельзя показать больше A1–A2.
 const langCap = words => (words < 35 ? 1 : words < 60 ? 2 : 5);
 const CAP = { t1: [12, 22, 35, 65], t2: [12, 22, 35, 65], t3: [8, 14, 22, 45] }; // пороги подобраны под живую речь: в Teil 1 кандидат успевает сказать 50–90 слов // меньше первого порога — не выше A1, дальше — A2, «A2 +», B1
@@ -323,7 +325,7 @@ export const paceCap = pace => { if (!pace?.wpm) return 5; const per = pace.n ? 
 export function evalLevels(st0, txt = {}, pace, errs) {
   const wc = p => String(txt[p] || '').split(/\s+/).filter(Boolean).length, st = {};
   for (const [k, , , p] of DTZ.slice(0, 5)) {
-    st[k] = txt[p] === undefined ? st0[k] : Math.min(st0[k], capOf(wc(p), CAP[p]));
+    st[k] = txt[p] === undefined ? st0[k] : Math.min(st0[k], capOf(wc(p), CAP[p]), k === '2a' ? picCap(st0.s) : 5);
     if (!st[k] && (k === '1b' || k === '2b') && txt[p] !== undefined && wc(p) >= 25) st[k] = Math.max(1, Math.min(st0[k.replace('b', 'a')], capOf(wc(p), CAP[p])) - 1);
   }
   const all = ['t1', 't2', 't3'].reduce((n, p) => n + wc(p), 0), lc = Object.keys(txt).length ? langCap(all) : 5;
@@ -337,6 +339,7 @@ export function evalParse(text, txt, pace, errs) {
   const s = String(text || ''), m = s.match(/\[\[STUFEN([^\]]*)\]\]/), st = {}, K = { '1A': '1a', '1B': '1b', '2A': '2a', '2B': '2b', T3: '3', F: 'f', K: 'k', W: 'w' };
   for (const [, k, v] of (m?.[1] || '').matchAll(/(1A|1B|2A|2B|T3|F|K|W)\s*=\s*([0-5])/g)) st[K[k]] = +v;
   const full = Object.values(K).every(k => st[k] !== undefined);
+  st.s = picN(m?.[1]);
   return { text: s.replace(/\[\[STUFEN[^\]\n]*(\]\]|$)/, '').replace(/\[\[PUNKTE[\s\S]*$/, '').replace(/\[{1,2}[A-Z]{0,6}$/, '').trim(), lv: full ? evalLevels(st, txt, pace, errs) : null };
 }
 // критерии шкалы DTZ: один текст и для оценки всего прогона, и для разбора отдельной части
@@ -367,7 +370,7 @@ const PKEYS = { t1: ['1a', '1b'], t2: ['2a', '2b'], t3: ['3'] }, PNAME = { '1a':
 // начало разбора одной части: та же шкала и те же ступени, что в итоге прогона
 const partScale = part => `Сначала оцени этот ответ по официальной шкале экзамена DTZ. Ступени от 0 до 5: 5 — B1, выполнено хорошо; 4 — B1, выполнено; 3 — A2, выполнено хорошо; 2 — A2, выполнено; 1 — A1; 0 — ничего по заданию.
 ${part === 't1' ? '1A — рассказ о себе, 1B — ответы на вопросы экзаменатора. Если ответов на вопросы в тексте нет, 1B поставь по тому, насколько подробно ученик говорит о себе сверх простого перечня фактов.\n' : part === 't2' ? '2A — описание фото, 2B — рассказ о своём опыте.\n' : ''}${rubricFor(part)}
-Самая первая строка ответа, без пояснений: [[STUFEN ${PKEYS[part].map(k => PNAME[k] + '=…').join(' ')} F=… K=… W=…]] — вместо точек числа от 0 до 5.
+Самая первая строка ответа, без пояснений: [[STUFEN ${PKEYS[part].map(k => PNAME[k] + '=…').join(' ')} F=… K=… W=…${part === 't2' ? ' S=…' : ''}]] — вместо точек числа от 0 до 5.${part === 't2' ? ' В конце строки S — сколько предложений ученика описывают саму фотографию (не его опыт), числом.' : ''}
 Дальше — разбор. Уровни (A2, B1) и баллы в нём не называй — их покажет приложение.`;
 // ступени одной части с теми же потолками, что и в итоге; eq — сколько баллов дал бы прогон, целиком сказанный так же
 export function partParse(text, part, answer, errs) {
@@ -376,7 +379,7 @@ export function partParse(text, part, answer, errs) {
   const clean = s.replace(/\[\[STUFEN[^\]\n]*(\]\]|$)/, '').replace(/\[{1,2}[A-Z]{0,6}$/, '').trim(), keys = PKEYS[part] || [];
   if (!keys.length || ![...keys, 'f', 'k', 'w'].every(k => st0[k] !== undefined)) return { text: clean, lv: null };
   const n = String(answer || '').split(/\s+/).filter(Boolean).length, cap = capOf(n, CAP[part]), lc = n < 12 ? 1 : n < 20 ? 2 : 5, st = {};
-  for (const k of keys) { st[k] = Math.min(st0[k], cap); if (!st[k] && k.endsWith('b') && n >= 25) st[k] = Math.max(1, Math.min(st0[k.replace('b', 'a')], cap) - 1); }
+  for (const k of keys) { st[k] = Math.min(st0[k], cap, k === '2a' ? picCap(picN(m?.[1])) : 5); if (!st[k] && k.endsWith('b') && n >= 25) st[k] = Math.max(1, Math.min(st0[k.replace('b', 'a')], cap) - 1); }
   st.f = Math.min(st0.f, lc); st.k = Math.min(st0.k, gramCap(errs, n), lc); st.w = Math.min(st0.w, lc); st.a = Math.round((st.f + st.k + st.w) / 3);
   const rows = DTZ.filter(r => keys.includes(r[0])), pts = rows.reduce((x, r) => x + st[r[0]] * r[2], 0), max = rows.reduce((x, r) => x + 5 * r[2], 0);
   const eq = Math.round(pts / max * 50) + DTZ.slice(5).reduce((x, r) => x + st[r[0]] * r[2], 0);
@@ -416,7 +419,7 @@ Teil 3. ${taskText(set, 't3')}
 ${run.dlg?.length && P ? `Разговор с партнёром (${P.name}, его реплики писал ИИ):\n${run.dlg.map(l => `${l.who === 'u' ? 'Ученик' : P.name}: ${l.t}`).join('\n')}` : `Реплики ученика: ${t('t3')}`}
 
 Ответь строго в таком виде, коротко.
-Самая первая строка ответа, без пояснений: [[STUFEN 1A=… 1B=… 2A=… 2B=… T3=… F=… K=… W=…]] — вместо точек числа от 0 до 5.
+Самая первая строка ответа, без пояснений: [[STUFEN 1A=… 1B=… 2A=… 2B=… T3=… F=… K=… W=… S=…]] — вместо точек числа от 0 до 5. В конце строки S — сколько предложений ученика описывают саму фотографию (не его опыт), числом.
 Дальше — разбор. Уровни (A2, B1) и баллы в нём не называй — их посчитает приложение:
 - **Teil 1.** Одна-две фразы: что получилось и чего не хватило — в рассказе и в ответах на вопросы.
 - **Teil 2.** Одна-две фразы: описание фото и рассказ о своём опыте.
