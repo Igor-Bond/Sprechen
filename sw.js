@@ -3,7 +3,7 @@
 // Теперь новая версия сначала скачивается вся, каждый файл сверяется с отпечатком из списка ниже, и только потом включается.
 // VERSION и FILES пишет tools/make-sw.mjs — его нужно запускать перед каждой публикацией.
 const PREFIX = 'sprechen-b1-';
-const VERSION = 'e93141ee5e';
+const VERSION = 'dadda62fa1';
 const FILES = {
   'app.css': '64ec0da7eabb0863dc22d55b1f8e2a9b8df29d9d6cbd931c55ca86c451674093',
   'app.js': '72b7d5dd03e2070127b35f8ffcfa5dc11b65865b3651207e0c53e150117ae8c3',
@@ -47,7 +47,7 @@ const FILES = {
   'js/llm.js': '3878a1c9f6c47c74fe83fddff5d91605811d7e658c294dd2672aa432f06800de',
   'js/speak.js': 'a8c801bc65be669115ab92b37f7d4d0998d27613c1b2d157050d7f15eca9428f',
   'js/trainer.js': '92dbd0bc2b26714b3c03e4cc6c1ace99cafbf4115f829dbc52b25990279a1586',
-  'js/views.js': '801b88d2c08e6e539ed7102ddf5c2f7ca7ae35d98d3f3b80ff7d9ba51396ad19',
+  'js/views.js': 'ea07f329d28d28713efb78be3e83099a83ce6d13a7262f3e3a4b29498c84fa81',
   'js/voice.js': 'bde932e6376061270ab352540af1b50fc35aa45d89af3d9f1bb84d58a01e83a6',
   'js/voicein.js': '2733e6344ff13ef0f7212580ebbf5d68d6612c851cf223d36b3ae1ac146418c3',
   'manifest.webmanifest': '26a66183c0396cdff34a413432568976fe3def9a59a6863bf58b1a9e25a99ccd',

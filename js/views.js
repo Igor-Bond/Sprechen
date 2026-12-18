@@ -314,8 +314,10 @@ export function lvHtml(lv) {
 // 2. Ответы на вопросы (1B, 2B): если в части сказано хотя бы двадцать пять слов, ноль невозможен — ИИ иногда ставит его, не найдя ответ на один из вопросов.
 // 3. Беглость: если темп измерен по записи, ступень не выше той, что ему соответствует.
 // 4. Грамматика: если ИИ сам выписал несколько грамматических ошибок, высшая ступень за Korrektheit невозможна, а при частых ошибках — не выше «A2 +».
-export const gramCap = (errs, words) => { const g = (errs || []).filter(e => e.t && e.t !== 'x' && e.t !== 'wort').length; return g >= 3 && words && g / words * 100 >= 1.2 ? 3 : g >= 2 ? 4 : 5; };
-const CAP = { t1: [8, 30, 55, 100], t2: [8, 30, 55, 100], t3: [5, 15, 35, 80] }; // меньше первого порога — не выше A1, дальше — A2, «A2 +», B1
+export const gramCap = (errs, words) => { const g = (errs || []).filter(e => e.t && e.t !== 'x' && e.t !== 'wort').length; return g >= 3 && words && g / words * 100 >= 1.2 ? 3 : g >= 1 ? 4 : 5; };
+// 5. Язык в целом: по нескольким десяткам слов за весь прогон нельзя показать больше A1–A2.
+const langCap = words => (words < 50 ? 1 : words < 90 ? 2 : 5);
+const CAP = { t1: [20, 35, 55, 100], t2: [20, 35, 55, 100], t3: [10, 20, 35, 80] }; // меньше первого порога — не выше A1, дальше — A2, «A2 +», B1
 const capOf = (n, c) => (n < c[0] ? 1 : n < c[1] ? 2 : n < c[2] ? 3 : n < c[3] ? 4 : 5);
 export const paceCap = pace => { if (!pace?.wpm) return 5; const per = pace.n ? pace.pauses / pace.n : 0, w = pace.wpm; return Math.max(1, (w < 45 ? 2 : w < 60 ? 3 : w < 80 ? 4 : 5) - (per > 1.5 ? 1 : 0)); };
 export function evalLevels(st0, txt = {}, pace, errs) {
@@ -324,8 +326,9 @@ export function evalLevels(st0, txt = {}, pace, errs) {
     st[k] = txt[p] === undefined ? st0[k] : Math.min(st0[k], capOf(wc(p), CAP[p]));
     if (!st[k] && (k === '1b' || k === '2b') && txt[p] !== undefined && wc(p) >= 25) st[k] = Math.max(1, Math.min(st0[k.replace('b', 'a')], capOf(wc(p), CAP[p])) - 1);
   }
-  const f = Math.min(st0.f, paceCap(pace)), k = Math.min(st0.k, gramCap(errs, ['t1', 't2', 't3'].reduce((n, p) => n + wc(p), 0)));
-  Object.assign(st, { f, k, w: st0.w, a: Math.round((f + k + st0.w) / 3) });
+  const all = ['t1', 't2', 't3'].reduce((n, p) => n + wc(p), 0), lc = Object.keys(txt).length ? langCap(all) : 5;
+  const f = Math.min(st0.f, paceCap(pace), lc), k = Math.min(st0.k, gramCap(errs, all), lc), w = Math.min(st0.w, lc);
+  Object.assign(st, { f, k, w, a: Math.round((f + k + w) / 3) });
   const sum = list => list.reduce((n, [k, , w]) => n + st[k] * w, 0), inhalt = sum(DTZ.slice(0, 5)), sprache = sum(DTZ.slice(5)), score = inhalt + sprache;
   return { all: score >= 75 ? 'B1' : score >= 35 ? 'A2' : 'A1', score, max: 100, inhalt, sprache, st };
 }
