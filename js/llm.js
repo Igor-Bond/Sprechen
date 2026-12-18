@@ -120,7 +120,7 @@ export async function refreshModels(key) {
 }
 
 // Gemini: потоковый ответ через REST, без SDK
-async function gemini({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, signal }) {
+async function gemini({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, onRestart, signal }) {
   const base = {
     systemInstruction: { parts: [{ text: sys ?? system(level) }] },
     contents: [{ role: 'user', parts: [{ text: user ?? prompt({ kind, text, sentence }) }] }],
@@ -186,6 +186,8 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
   });
   // Большие бесплатные модели часто перегружены и отвечают отказом лишь через 10–12 секунд. Поэтому для быстрых запросов:
   // если лучшая модель не начала отвечать за HEDGE, параллельно спрашивается lite-модель, и берётся тот ответ, что пришёл первым.
+  // once — один полный заход: выбрать ответившую модель и дочитать её ответ. emit — показывать ли текст по мере прихода.
+  const once = async emit => {
   const lites = fast && !quick ? queue.filter(m => /lite/i.test(m)) : [], lite = lites[0];
   const main = lite ? queue.filter(m => !lites.includes(m)) : queue;
   const cA = linked(signal), cB = linked(signal);
@@ -218,7 +220,7 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
   const r = win.r, live = win.ctl;
   if (quick) G.quick = win.m; else if (win.own === cA) G.good = win.m;
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = '', out = '', blocked = '';
+  let buf = '', out = '', blocked = '', fin = '';
   for (;;) {
     let value, done, stalled = false;
     const t = setTimeout(() => { stalled = true; live.abort(); reader.cancel().catch(() => {}); }, STALL);
@@ -228,7 +230,7 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
     } finally { clearTimeout(t); }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (stalled) {
-      if (out) break; // ответ оборвался на середине — отдаём то, что успело прийти
+      if (out) break; // ответ оборвался на середине — ниже он будет запрошен заново
       throw new Error('Gemini начал отвечать и замолчал. Попробуйте ещё раз.');
     }
     if (done) break;
@@ -238,18 +240,34 @@ async function gemini({ key, model, level, kind, text, sentence, sys, user, fast
       if (!line.startsWith('data:')) continue;
       let j; try { j = JSON.parse(line.slice(5)); } catch { continue; }
       blocked ||= j.promptFeedback?.blockReason || '';
+      fin = j.candidates?.[0]?.finishReason || fin;
       const part = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-      if (part) { out += part; onText(part); }
+      if (part) { out += part; if (emit) onText(part); }
     }
   }
   if (!out) throw new Error(blocked ? 'Gemini отказался отвечать на этот запрос.' : 'Gemini вернул пустой ответ. Попробуйте ещё раз.');
-  return out;
+  return { out, ok: fin === 'STOP', m: win.m };
+  };
+  // Перегруженный Google иногда обрывает ответ на середине (поток кончается без отметки STOP). Тогда тот же запрос
+  // уходит следующей модели — до двух раз; если целого ответа так и нет, отдаётся самый длинный из полученных.
+  let best = '';
+  for (let n = 0; n < 3; n++) {
+    let x;
+    try { x = await once(n === 0 || !!onRestart); } catch (err) { if (signal?.aborted || !best) throw err; break; }
+    if (x.ok) return x.out;
+    if (x.out.length > best.length) best = x.out;
+    G.busy.set(x.m, Date.now() + 120000); if (G.good === x.m) G.good = ''; if (G.quick === x.m) G.quick = '';
+    queue = queue.filter(m => m !== x.m);
+    if (!queue.length || n === 2) break;
+    onRestart?.();
+  }
+  return best;
 }
 
 // sys и user — свой системный текст и свой запрос вместо разбора слова (так спрашивает раздел Sprechen); fast — отвечать без долгого обдумывания
-export async function explain({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, signal }) {
+export async function explain({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, onRestart, signal }) {
   model = modelOf(key, model);
-  if (isGoogle(key)) return gemini({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, signal });
+  if (isGoogle(key)) return gemini({ key, model, level, kind, text, sentence, sys, user, fast, quick, onText, onRestart, signal });
   try {
     Anthropic ??= (await import('https://esm.sh/@anthropic-ai/sdk')).default;
   } catch {

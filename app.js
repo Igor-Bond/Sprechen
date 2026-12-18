@@ -416,6 +416,7 @@ async function spAnalyse(vid, part, box) {
   try {
     const res = await explain({
       key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg, st.dlgT) + SPR.FE_TAIL, signal: ctl.signal, fast: true,
+      onRestart: () => { acc = ''; },
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.partParse(SPR.feParse(acc).text, part).text); },
     });
     const P = feShow(out, res, E => SPR.partParse(E.text, part, text, E.list));
@@ -578,6 +579,7 @@ async function exEval() {
   try {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), fast: true, signal: ctl.signal,
       user: SPR.evalPrompt(set, { txt, sec: run.sec, pace: run.pace, dlg: stOf('t3').dlg, nq: { t1: stOf('t1').nq?.t1, t2: stOf('t2').nq?.t2 } }) + SPR.FE_TAIL,
+      onRestart: () => { acc = ''; },
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.evalParse(SPR.feParse(acc).text).text); } });
     const F = SPR.feParse(res), E = SPR.evalParse(F.text, txt, run.pace, F.list), have = new Set((trSt().fe || []).map(e => e.k));
     run.ev = E.text; run.lv = E.lv; X.T.save('sp00');
@@ -696,6 +698,7 @@ async function bdAnalyse() {
   sxShow(out);
   try {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.bildPrompt(set, bd.txt) + SPR.FE_TAIL, fast: true, signal: ctl.signal,
+      onRestart: () => { acc = ''; },
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); } });
     bd.ai = feShow(out, res);
   } catch (err) {
@@ -761,6 +764,7 @@ async function rxAnalyse() {
   sxShow(out);
   try {
     const res = await explain({ key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.rxPrompt(rx) + SPR.FE_TAIL, fast: true, signal: ctl.signal,
+      onRestart: () => { acc = ''; },
       onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); } });
     rx.ai = feShow(out, res);
   } catch (err) {
