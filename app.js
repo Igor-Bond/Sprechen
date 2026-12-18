@@ -389,12 +389,13 @@ sxBody.addEventListener('change', e => { const inp = e.target.closest?.('[data-i
 // Разбор ИИ пришёл: служебный блок с ошибками убирается из текста, новые ошибки показываются под разбором с кнопкой «В тренажёр»
 // найденные ошибки попадают в журнал школы — все, а не только те, что годятся для тренажёра
 function feNote(list) { const st0 = trSt(), r = TR.errLog(list, st0.fl); if (r.add.length) { st0.fl = r.log; trSave(); } return SPR.feThemes(list); }
-function feShow(out, res) {
-  const E = SPR.feParse(res), have = new Set((trSt().fe || []).map(e => e.k));
+function feShow(out, res, lvOf) {
+  const E = SPR.feParse(res), P = lvOf ? lvOf(E) : null; if (P) E.text = P.text;
+  const have = new Set((trSt().fe || []).map(e => e.k));
   X.fe = TR.errNew(E.list).filter(e => !have.has(e.k));
   const th = feNote(E.list);
-  if (out.isConnected) out.innerHTML = md(E.text) + SPR.feBox(X.fe) + th;
-  return E.text;
+  if (out.isConnected) out.innerHTML = (P ? SPR.partLvHtml(P.lv) : '') + md(E.text) + SPR.feBox(X.fe) + th;
+  return P ? P : E.text;
 }
 function feAdd(el) {
   const st0 = trSt(), add = (X.fe || []).map(e => ({ ...e, at: Date.now() }));
@@ -415,12 +416,13 @@ async function spAnalyse(vid, part, box) {
   try {
     const res = await explain({
       key: S.key, model: S.model, sys: SPR.AI_SYSTEM(S.level), user: SPR.aiPrompt(SPR.setOf(vid), part, text, st.dlg, st.dlgT) + SPR.FE_TAIL, signal: ctl.signal, fast: true,
-      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.feParse(acc).text); },
+      onText: d => { acc += d; if (out.isConnected) out.innerHTML = md(SPR.partParse(SPR.feParse(acc).text, part).text); },
     });
-    (st.ai ||= {})[part] = feShow(out, res); (st.txt ||= {})[part] = text; T.save(vid);
+    const P = feShow(out, res, E => SPR.partParse(E.text, part, text, E.list));
+    (st.ai ||= {})[part] = P.text; (st.lvp ||= {})[part] = P.lv; (st.txt ||= {})[part] = text; T.save(vid);
   } catch (err) {
     if (ctl.signal.aborted) return;
-    if (out.isConnected) out.innerHTML = st.ai?.[part] ? md(st.ai[part]) : '';
+    if (out.isConnected) out.innerHTML = st.ai?.[part] ? SPR.partLvHtml(st.lvp?.[part]) + md(st.ai[part]) : '';
     toast(err.message, 7000);
   }
 }
